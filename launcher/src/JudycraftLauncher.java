@@ -95,7 +95,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.1";
+    private static final String LAUNCHER_VERSION = "1.3.2";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -2552,6 +2552,30 @@ public class JudycraftLauncher {
         saveLibraryIndex();
     }
 
+    private static void removeLibrarySkin(LibrarySkin entry) {
+        ensureLibraryLoaded();
+        boolean wasActive = isActiveLibrarySkin(entry.id);
+        try {
+            Files.deleteIfExists(skinLibraryDir().resolve(entry.id + ".png"));
+        } catch (IOException ignored) {
+        }
+        librarySkins.removeIf(skin -> skin.id.equals(entry.id));
+        saveLibraryIndex();
+        if (wasActive) {
+            try {
+                Files.deleteIfExists(skinFile());
+            } catch (IOException ignored) {
+            }
+            props.remove(ACTIVE_LIBRARY_SKIN_KEY);
+            saveProps();
+            currentSkin = loadSkinImage();
+            refreshSkinUi();
+        }
+        if (statusLabel != null) {
+            statusLabel.setText("Skin kütüphaneden silindi: " + entry.name);
+        }
+    }
+
     private static boolean isActiveLibrarySkin(String id) {
         return id != null && !id.isEmpty() && id.equals(props.getProperty(ACTIVE_LIBRARY_SKIN_KEY, "")) && Files.isRegularFile(skinFile());
     }
@@ -4701,6 +4725,7 @@ public class JudycraftLauncher {
         private static final int GAP_Y = 12;
         private static final int PAD = 4;
         private int hover = -1;
+        private Runnable onChange;
 
         SkinLibraryGrid() {
             setOpaque(false);
@@ -4711,6 +4736,26 @@ public class JudycraftLauncher {
                     int idx = indexAt(e.getX(), e.getY());
                     if (idx >= 0 && idx < librarySkins.size()) {
                         playClickSound();
+                        if (deleteRect(idx).contains(e.getX(), e.getY())) {
+                            LibrarySkin entry = librarySkins.get(idx);
+                            int answer = JOptionPane.showConfirmDialog(
+                                SwingUtilities.getWindowAncestor(SkinLibraryGrid.this),
+                                "\"" + entry.name + "\" kütüphaneden silinsin mi?",
+                                "Skin Sil",
+                                JOptionPane.YES_NO_OPTION,
+                                JOptionPane.QUESTION_MESSAGE
+                            );
+                            if (answer != JOptionPane.YES_OPTION) {
+                                return;
+                            }
+                            removeLibrarySkin(entry);
+                            hover = -1;
+                            updateItems();
+                            if (onChange != null) {
+                                onChange.run();
+                            }
+                            return;
+                        }
                         applyLibrarySkin(librarySkins.get(idx));
                         repaint();
                     }
@@ -4742,6 +4787,18 @@ public class JudycraftLauncher {
             setPreferredSize(new Dimension(580, Math.max(380, h)));
             revalidate();
             repaint();
+        }
+
+        void setOnChange(Runnable listener) {
+            this.onChange = listener;
+        }
+
+        private java.awt.Rectangle deleteRect(int idx) {
+            int col = idx % COLS;
+            int row = idx / COLS;
+            int x = gridStartX() + col * (CARD_W + GAP_X);
+            int y = PAD + row * (CARD_H + GAP_Y);
+            return new java.awt.Rectangle(x + CARD_W - 27, y + 6, 21, 21);
         }
 
         private int gridStartX() {
@@ -4793,6 +4850,16 @@ public class JudycraftLauncher {
                 Color bg = active ? new Color(38, 76, 52, 238) : new Color(46, 96, 62, 238);
                 Color fg = active ? new Color(182, 236, 196) : Color.WHITE;
                 paintSkinCard(g2, x, y, CARD_W, CARD_H, entry.image, "slim".equalsIgnoreCase(entry.variant), entry.name, footer, bg, fg, i == hover);
+                java.awt.Rectangle del = deleteRect(i);
+                g2.setColor(i == hover ? new Color(178, 58, 58, 245) : new Color(64, 34, 38, 235));
+                g2.fillRoundRect(del.x, del.y, del.width, del.height, 7, 7);
+                g2.setColor(new Color(255, 190, 190, 180));
+                g2.setStroke(new BasicStroke(1f));
+                g2.drawRoundRect(del.x, del.y, del.width - 1, del.height - 1, 7, 7);
+                g2.setFont(uiFont(Font.BOLD, 11));
+                FontMetrics fmX = g2.getFontMetrics();
+                g2.setColor(new Color(255, 224, 224));
+                g2.drawString("X", del.x + (del.width - fmX.stringWidth("X")) / 2, del.y + (del.height - fmX.getHeight()) / 2 + fmX.getAscent());
             }
             g2.dispose();
         }
@@ -4819,15 +4886,12 @@ public class JudycraftLauncher {
             info.setForeground(TEXT_DIM);
             info.setFont(uiFont(Font.PLAIN, 11));
             info.setBounds(24, 46, 592, 16);
-            if (librarySkins.isEmpty()) {
-                info.setText("Kütüphane boş. Skin sekmesinden beğendiğin skinleri indir.");
-            } else {
-                info.setText(librarySkins.size() + " skin kütüphanede • beğendiğine tıkla, hemen uygulanır");
-            }
             panel.add(info);
 
             grid = new SkinLibraryGrid();
+            grid.setOnChange(this::updateInfo);
             grid.updateItems();
+            updateInfo();
             JScrollPane scroll = new JScrollPane(grid, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
             scroll.setBounds(24, 72, 592, 380);
             scroll.setOpaque(false);
@@ -4848,6 +4912,14 @@ public class JudycraftLauncher {
             pack();
             setResizable(false);
             setLocationRelativeTo(owner);
+        }
+
+        private void updateInfo() {
+            if (librarySkins.isEmpty()) {
+                info.setText("Kütüphane boş. Skin sekmesinden beğendiğin skinleri indir.");
+            } else {
+                info.setText(librarySkins.size() + " skin kütüphanede • tıkla ve hemen uygula • köşedeki X ile sil");
+            }
         }
     }
 
@@ -4883,6 +4955,7 @@ public class JudycraftLauncher {
         private String activeCategory = "";
         private int sortIndex = 0;
         private String emptyText = "Mod adını yazıp Ara'ya bas veya boş bırakıp popüler modlara bak.";
+        private final Set<String> installedProjects = ConcurrentHashMap.newKeySet();
 
         ModBrowserDialog(JFrame owner) {
             super(owner, "Mod Ara — Modrinth", true);
@@ -5004,6 +5077,18 @@ public class JudycraftLauncher {
             setLocationRelativeTo(owner);
             updateButtons();
             SwingUtilities.invokeLater(searchField::requestFocusInWindow);
+            refreshInstalledProjects();
+        }
+
+        private void refreshInstalledProjects() {
+            new Thread(() -> {
+                Set<String> found = new HashSet<>(installedProjectFiles(true).keySet());
+                SwingUtilities.invokeLater(() -> {
+                    installedProjects.clear();
+                    installedProjects.addAll(found);
+                    resultsPanel.repaint();
+                });
+            }, "Judycraft-InstalledMods").start();
         }
 
         private void updateSortButton() {
@@ -5108,6 +5193,7 @@ public class JudycraftLauncher {
                     int count = installProject(hit.projectId, projects, files, 0, message -> SwingUtilities.invokeLater(() -> progressLabel.setText(message)));
                     SwingUtilities.invokeLater(() -> {
                         scanMods();
+                        refreshInstalledProjects();
                         statusLabel.setText("Mod indirildi: " + hit.title);
                         progressLabel.setText(hit.title + " indirildi" + (count > 1 ? " (+" + (count - 1) + " bağımlılık)" : ""));
                         setBusy(false);
@@ -5140,6 +5226,7 @@ public class JudycraftLauncher {
                     final int installed = count;
                     SwingUtilities.invokeLater(() -> {
                         scanMods();
+                        refreshInstalledProjects();
                         String message = installed == 0 ? "Fabric API zaten kurulu" : "Fabric API kuruldu";
                         progressLabel.setText(message);
                         statusLabel.setText(message);
@@ -5270,10 +5357,29 @@ public class JudycraftLauncher {
                     g2.setColor(selected ? new Color(174, 220, 184) : new Color(150, 160, 176));
                     g2.drawString(meta, metaX, y + 25);
 
+                    int titleLimit = metaX - 12;
+                    if (installedProjects.contains(hit.projectId)) {
+                        g2.setFont(uiFont(Font.BOLD, 9));
+                        FontMetrics fmBadge = g2.getFontMetrics();
+                        String badge = "KURULU";
+                        int bw = fmBadge.stringWidth(badge) + 14;
+                        int bh = 16;
+                        int bx = metaX - 8 - bw;
+                        int by = y + 17;
+                        g2.setColor(new Color(38, 96, 56, 240));
+                        g2.fillRoundRect(bx, by, bw, bh, 8, 8);
+                        g2.setColor(new Color(120, 214, 140, 220));
+                        g2.setStroke(new BasicStroke(1f));
+                        g2.drawRoundRect(bx, by, bw - 1, bh - 1, 8, 8);
+                        g2.setColor(new Color(226, 250, 232));
+                        g2.drawString(badge, bx + 7, by + (bh - fmBadge.getHeight()) / 2 + fmBadge.getAscent());
+                        titleLimit = bx - 10;
+                    }
+
                     g2.setFont(uiFont(Font.BOLD, 13));
                     g2.setColor(Color.WHITE);
                     Shape oldClip = g2.getClip();
-                    g2.clipRect(textX, y, Math.max(0, metaX - 12 - textX), ROW_HEIGHT);
+                    g2.clipRect(textX, y, Math.max(0, titleLimit - textX), ROW_HEIGHT);
                     g2.drawString(hit.title, textX, y + 26);
                     g2.setClip(oldClip);
 
