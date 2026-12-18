@@ -11,6 +11,8 @@ Minecraft 26.1 icin Judycraft launcher'i ve oyun ici ozel sunucu eklentisi.
 - Uzak sunucu bilgisi: launcher her acilista GitHub'daki `sunucu-bilgileri.properties` dosyasini okur
 - Eksik modlar Modrinth'ten otomatik indirilir, modlu sunucu icin Fabric otomatik acilir
 - Mod arama penceresi: mod kapaklari, kategori filtreleri (Performans, Yardimci, Gorsel...) ve siralama (Ilgi, Indirme, Yeni, Guncel)
+- Skin sekmesi: MineSkin'ten onerilen skinler, tek tikla indirip kutuphaneye ekleme ve kullanma
+- Skin kutuphanesi: indirilen skinler `run/skins/library` altinda bekler; Profil'deki "Kutuphane" dugmesiyle secilip uygulanir
 - Coklu profil destegi
 - Otomatik guncelleme: launcher acilista GitHub'daki `surum.properties` dosyasini kontrol eder
 

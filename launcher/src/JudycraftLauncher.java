@@ -17,6 +17,7 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionAdapter;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
@@ -94,7 +95,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.2.1";
+    private static final String LAUNCHER_VERSION = "1.3.0";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -191,6 +192,29 @@ public class JudycraftLauncher {
     private static ToggleButton specialServerToggle;
     private static JLabel specialServerStateLabel;
     private static JLabel specialServerRequirementLabel;
+    private static NavTab navSkin;
+    private static SkinStoreGrid skinStoreGrid;
+    private static JScrollPane skinStoreScroll;
+    private static JLabel skinStoreStatus;
+    private static FlatButton skinMoreButton;
+    private static FlatButton skinRefreshButton;
+    private static List<StoreSkin> storeSkins = new ArrayList<>();
+    private static String storeNextCursor = "";
+    private static boolean storeLoading = false;
+    private static boolean storeLoadedOnce = false;
+    private static final Map<String, BufferedImage> STORE_SKIN_IMAGES = new ConcurrentHashMap<>();
+    private static final Set<String> STORE_SKIN_IMAGE_FAILED = ConcurrentHashMap.newKeySet();
+    private static final Set<String> STORE_SKIN_IMAGE_PENDING = ConcurrentHashMap.newKeySet();
+    private static final ExecutorService SKIN_IMAGE_POOL = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "Judycraft-SkinImages");
+        t.setDaemon(true);
+        return t;
+    });
+    private static List<LibrarySkin> librarySkins = new ArrayList<>();
+    private static boolean libraryLoaded = false;
+    private static final String MINESKIN_API = "https://api.mineskin.org/v2";
+    private static final String MINESKIN_TEXTURE_URL = "https://textures.minecraft.net/texture/";
+    private static final String ACTIVE_LIBRARY_SKIN_KEY = "activeLibrarySkin";
 
     public static void main(String[] args) throws Exception {
         root = findRoot();
@@ -1180,6 +1204,14 @@ public class JudycraftLauncher {
         return runDir.resolve("skins").resolve("local.png");
     }
 
+    private static Path skinLibraryDir() {
+        return runDir.resolve("skins").resolve("library");
+    }
+
+    private static Path skinLibraryIndex() {
+        return runDir.resolve("skins").resolve("library.txt");
+    }
+
     private static Path modelFile() {
         return runDir.resolve("skin_model.txt");
     }
@@ -1268,23 +1300,28 @@ public class JudycraftLauncher {
         navProfile.addActionListener(e -> showTab("profile"));
         launcherPanel.add(navProfile);
 
+        navSkin = new NavTab("Skin");
+        navSkin.setBounds(196, 76, 56, 34);
+        navSkin.addActionListener(e -> showTab("skin"));
+        launcherPanel.add(navSkin);
+
         navMods = new NavTab("Modlar");
-        navMods.setBounds(196, 76, 82, 34);
+        navMods.setBounds(258, 76, 82, 34);
         navMods.addActionListener(e -> showTab("mods"));
         launcherPanel.add(navMods);
 
         navProfiles = new NavTab("Profiller");
-        navProfiles.setBounds(284, 76, 96, 34);
+        navProfiles.setBounds(346, 76, 96, 34);
         navProfiles.addActionListener(e -> showTab("profiles"));
         launcherPanel.add(navProfiles);
 
         navServers = new NavTab("Sunucular");
-        navServers.setBounds(386, 76, 94, 34);
+        navServers.setBounds(448, 76, 94, 34);
         navServers.addActionListener(e -> showTab("servers"));
         launcherPanel.add(navServers);
 
         navSettings = new NavTab("Ayarlar");
-        navSettings.setBounds(488, 76, 86, 34);
+        navSettings.setBounds(550, 76, 86, 34);
         navSettings.addActionListener(e -> showTab("settings"));
         launcherPanel.add(navSettings);
 
@@ -1505,14 +1542,21 @@ public class JudycraftLauncher {
 
         FlatButton chooseSkinButton = new FlatButton("Skin Seç...", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
         chooseSkinButton.setFont(uiFont(Font.BOLD, 13));
-        chooseSkinButton.setBounds(24, 216, 168, 40);
+        chooseSkinButton.setBounds(24, 216, 140, 40);
         chooseSkinButton.setToolTipText("64x64 veya 64x32 PNG skin dosyası seç");
         chooseSkinButton.addActionListener(e -> chooseSkin());
         identityCard.add(chooseSkinButton);
 
+        FlatButton librarySkinButton = new FlatButton("Kütüphane", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        librarySkinButton.setFont(uiFont(Font.BOLD, 13));
+        librarySkinButton.setBounds(172, 216, 132, 40);
+        librarySkinButton.setToolTipText("İndirdiğin skinler arasından seç");
+        librarySkinButton.addActionListener(e -> openSkinLibrary());
+        identityCard.add(librarySkinButton);
+
         FlatButton removeSkinButton = new FlatButton("Kaldır", new Color(52, 44, 46, 235), new Color(78, 55, 58, 245), new Color(40, 33, 35, 245), Color.WHITE, 8);
         removeSkinButton.setFont(uiFont(Font.BOLD, 13));
-        removeSkinButton.setBounds(204, 216, 100, 40);
+        removeSkinButton.setBounds(312, 216, 84, 40);
         removeSkinButton.addActionListener(e -> removeSkin());
         identityCard.add(removeSkinButton);
 
@@ -1530,6 +1574,60 @@ public class JudycraftLauncher {
         identityCard.add(identityNote);
         profilePanel.add(identityCard);
         contentPanel.add(profilePanel, "profile");
+
+        // ===== SKIN SEKMESI =====
+        JPanel skinPanel = new JPanel(null);
+        skinPanel.setOpaque(false);
+
+        CardPanel skinCard = new CardPanel(16);
+        skinCard.setBounds(0, 0, 844, 416);
+
+        JLabel skinHeader = new JLabel("SKİN GALERİSİ");
+        skinHeader.setForeground(TEXT_DIM);
+        skinHeader.setFont(uiFont(Font.BOLD, 12));
+        skinHeader.setBounds(22, 14, 260, 18);
+        skinCard.add(skinHeader);
+
+        JLabel skinSub = new JLabel("MineSkin'ten yeni paylaşılan skinler. Beğendiğine tıkla, kütüphanene insin.");
+        skinSub.setForeground(new Color(150, 160, 176));
+        skinSub.setFont(uiFont(Font.PLAIN, 11));
+        skinSub.setBounds(22, 34, 600, 14);
+        skinCard.add(skinSub);
+
+        skinRefreshButton = new FlatButton("Yenile", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        skinRefreshButton.setFont(uiFont(Font.BOLD, 12));
+        skinRefreshButton.setBounds(636, 16, 80, 34);
+        skinRefreshButton.setToolTipText("Yeni skinleri baştan yükle");
+        skinRefreshButton.addActionListener(e -> loadSkinStore(false));
+        skinCard.add(skinRefreshButton);
+
+        skinMoreButton = new FlatButton("Daha Fazla", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        skinMoreButton.setFont(uiFont(Font.BOLD, 12));
+        skinMoreButton.setBounds(724, 16, 100, 34);
+        skinMoreButton.setToolTipText("Daha fazla skin yükle");
+        skinMoreButton.addActionListener(e -> loadSkinStore(true));
+        skinCard.add(skinMoreButton);
+
+        skinStoreStatus = new JLabel(" ");
+        skinStoreStatus.setForeground(new Color(150, 160, 176));
+        skinStoreStatus.setFont(uiFont(Font.PLAIN, 11));
+        skinStoreStatus.setBounds(22, 52, 780, 14);
+        skinCard.add(skinStoreStatus);
+
+        skinStoreGrid = new SkinStoreGrid();
+        skinStoreScroll = new JScrollPane(skinStoreGrid, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        skinStoreScroll.setBounds(20, 70, 804, 326);
+        skinStoreScroll.setOpaque(false);
+        skinStoreScroll.setBorder(BorderFactory.createEmptyBorder());
+        skinStoreScroll.getViewport().setOpaque(false);
+        skinStoreScroll.getViewport().setBackground(new Color(0, 0, 0, 0));
+        skinStoreScroll.getVerticalScrollBar().setUnitIncrement(48);
+        skinStoreScroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+        skinCard.add(skinStoreScroll);
+        skinPanel.add(skinCard);
+        contentPanel.add(skinPanel, "skin");
+        skinStoreGrid.updateItems();
+        updateSkinStoreButtons();
 
         // ===== MODLAR SEKMESI =====
         JPanel modsPanel = new JPanel(null);
@@ -2139,6 +2237,9 @@ public class JudycraftLauncher {
         if (navProfile != null) {
             navProfile.setActive(id.equals("profile"));
         }
+        if (navSkin != null) {
+            navSkin.setActive(id.equals("skin"));
+        }
         if (navMods != null) {
             navMods.setActive(id.equals("mods"));
         }
@@ -2156,6 +2257,13 @@ public class JudycraftLauncher {
         } else if (id.equals("profile")) {
             refreshSkinUi();
             updateNameHint();
+        } else if (id.equals("skin")) {
+            ensureLibraryLoaded();
+            ensureSkinStoreLoaded();
+            updateSkinStoreStatus();
+            if (skinStoreGrid != null) {
+                skinStoreGrid.repaint();
+            }
         } else if (id.equals("mods")) {
             scanMods();
         } else if (id.equals("profiles")) {
@@ -2249,14 +2357,16 @@ public class JudycraftLauncher {
 
     private static void refreshSkinUi() {
         boolean hasSkin = currentSkin != null && Files.isRegularFile(skinFile());
+        LibrarySkin activeLib = activeLibrarySkin();
+        String skinName = activeLib != null ? activeLib.name + " (kitaplık)" : "local.png";
         if (summarySkinLabel != null) {
-            summarySkinLabel.setText(hasSkin ? "Skin: local.png" : "Skin: varsayılan");
+            summarySkinLabel.setText(hasSkin ? "Skin: " + skinName : "Skin: varsayılan");
             summarySkinLabel.setForeground(hasSkin ? ACCENT : TEXT_DIM);
         }
         if (skinStatusLabel != null) {
             if (hasSkin) {
                 String size = currentSkin != null ? currentSkin.getWidth() + "x" + currentSkin.getHeight() : "?";
-                skinStatusLabel.setText("Skin: local.png (" + size + ")");
+                skinStatusLabel.setText("Skin: " + skinName + " (" + size + ")");
             } else {
                 skinStatusLabel.setText("Skin: yok (varsayılan görünüm)");
             }
@@ -2319,6 +2429,7 @@ public class JudycraftLauncher {
             }
             BufferedImage copied = ImageIO.read(target.toFile());
             currentSkin = copied != null ? copied : image;
+            props.remove(ACTIVE_LIBRARY_SKIN_KEY);
             refreshSkinUi();
             saveProps();
             statusLabel.setText("Skin yüklendi: " + image.getWidth() + "x" + image.getHeight());
@@ -2333,8 +2444,444 @@ public class JudycraftLauncher {
         } catch (IOException ignored) {
         }
         currentSkin = loadSkinImage();
+        props.remove(ACTIVE_LIBRARY_SKIN_KEY);
+        saveProps();
         refreshSkinUi();
         statusLabel.setText("Skin kaldırıldı (varsayılan görünüm)");
+    }
+
+    // ===== SKIN KUTUPHANESI =====
+    private static void ensureLibraryLoaded() {
+        if (libraryLoaded) {
+            return;
+        }
+        libraryLoaded = true;
+        librarySkins = new ArrayList<>();
+        Path index = skinLibraryIndex();
+        if (!Files.isRegularFile(index)) {
+            return;
+        }
+        try {
+            for (String line : Files.readAllLines(index, StandardCharsets.UTF_8)) {
+                if (line.isBlank()) {
+                    continue;
+                }
+                String[] parts = line.split("\t", -1);
+                String id = parts[0].trim();
+                if (id.isEmpty()) {
+                    continue;
+                }
+                Path file = skinLibraryDir().resolve(id + ".png");
+                if (!Files.isRegularFile(file)) {
+                    continue;
+                }
+                String fallbackName = "Skin " + id.substring(0, Math.min(8, id.length()));
+                String name = parts.length > 1 && !parts[1].isBlank() ? parts[1] : fallbackName;
+                String variant = parts.length > 2 && !parts[2].isBlank() ? parts[2] : "classic";
+                BufferedImage image = null;
+                try {
+                    image = ImageIO.read(file.toFile());
+                } catch (IOException ignored) {
+                }
+                if (image == null) {
+                    continue;
+                }
+                librarySkins.add(new LibrarySkin(id, name, variant, image));
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void saveLibraryIndex() {
+        try {
+            Files.createDirectories(skinLibraryIndex().getParent());
+            StringBuilder sb = new StringBuilder();
+            for (LibrarySkin skin : librarySkins) {
+                String clean = skin.name.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+                sb.append(skin.id).append('\t').append(clean).append('\t').append(skin.variant).append('\n');
+            }
+            Files.writeString(skinLibraryIndex(), sb.toString(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static LibrarySkin findLibrarySkin(String id) {
+        ensureLibraryLoaded();
+        for (LibrarySkin skin : librarySkins) {
+            if (skin.id.equals(id)) {
+                return skin;
+            }
+        }
+        return null;
+    }
+
+    private static void addLibrarySkin(LibrarySkin entry) {
+        ensureLibraryLoaded();
+        librarySkins.removeIf(skin -> skin.id.equals(entry.id));
+        librarySkins.add(0, entry);
+        saveLibraryIndex();
+    }
+
+    private static boolean isActiveLibrarySkin(String id) {
+        return id != null && !id.isEmpty() && id.equals(props.getProperty(ACTIVE_LIBRARY_SKIN_KEY, "")) && Files.isRegularFile(skinFile());
+    }
+
+    private static LibrarySkin activeLibrarySkin() {
+        String id = props.getProperty(ACTIVE_LIBRARY_SKIN_KEY, "");
+        if (id.isEmpty() || !Files.isRegularFile(skinFile())) {
+            return null;
+        }
+        return findLibrarySkin(id);
+    }
+
+    private static void applyLibrarySkin(LibrarySkin entry) {
+        try {
+            ensureLibraryLoaded();
+            Path source = skinLibraryDir().resolve(entry.id + ".png");
+            if (!Files.isRegularFile(source)) {
+                if (statusLabel != null) {
+                    statusLabel.setText("Skin dosyası bulunamadı: " + entry.name);
+                }
+                return;
+            }
+            Path target = skinFile();
+            Files.createDirectories(target.getParent());
+            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            BufferedImage image = ImageIO.read(target.toFile());
+            currentSkin = image != null ? image : entry.image;
+            slimModel = "slim".equalsIgnoreCase(entry.variant);
+            writeModel();
+            props.setProperty(ACTIVE_LIBRARY_SKIN_KEY, entry.id);
+            refreshSkinUi();
+            saveProps();
+            if (statusLabel != null) {
+                statusLabel.setText("Skin uygulandı: " + entry.name);
+            }
+        } catch (Throwable t) {
+            if (statusLabel != null) {
+                statusLabel.setText("Skin uygulanamadı: " + t.getMessage());
+            }
+        }
+    }
+
+    private static void openSkinLibrary() {
+        if (frame == null) {
+            return;
+        }
+        ensureLibraryLoaded();
+        SkinLibraryDialog dialog = new SkinLibraryDialog(frame);
+        dialog.setVisible(true);
+        refreshSkinUi();
+        if (skinStoreGrid != null) {
+            skinStoreGrid.repaint();
+        }
+        updateSkinStoreStatus();
+    }
+
+    // ===== SKIN GALERISI (MINESKIN) =====
+    private static void ensureSkinStoreLoaded() {
+        if (!storeLoadedOnce && !storeLoading) {
+            loadSkinStore(false);
+        }
+    }
+
+    private static void updateSkinStoreButtons() {
+        boolean loading = storeLoading;
+        if (skinRefreshButton != null) {
+            skinRefreshButton.setEnabled(!loading);
+        }
+        if (skinMoreButton != null) {
+            skinMoreButton.setEnabled(!loading && !storeNextCursor.isEmpty());
+        }
+    }
+
+    private static void updateSkinStoreStatus() {
+        if (skinStoreStatus == null) {
+            return;
+        }
+        if (storeLoading) {
+            skinStoreStatus.setText(storeSkins.isEmpty() ? "Önerilen skinler yükleniyor..." : "Daha fazla skin yükleniyor...");
+            return;
+        }
+        if (storeSkins.isEmpty()) {
+            skinStoreStatus.setText(storeLoadedOnce ? "Skin bulunamadı. Yenile'ye bas." : " ");
+            return;
+        }
+        ensureLibraryLoaded();
+        int inLibrary = 0;
+        for (StoreSkin item : storeSkins) {
+            if (findLibrarySkin(item.id) != null) {
+                inLibrary++;
+            }
+        }
+        skinStoreStatus.setText(storeSkins.size() + " skin gösteriliyor • " + inLibrary + " tanesi kütüphanede • tıkla ve indir");
+    }
+
+    private static String displayStoreName(StoreSkin item) {
+        if (item.name != null && !item.name.isBlank()) {
+            return item.name;
+        }
+        String shortId = item.shortId.isEmpty() ? item.id.substring(0, Math.min(8, item.id.length())) : item.shortId;
+        return "Skin " + shortId;
+    }
+
+    private static void loadSkinStore(boolean append) {
+        if (storeLoading) {
+            return;
+        }
+        final String after = append ? storeNextCursor : "";
+        if (append && after.isEmpty()) {
+            return;
+        }
+        storeLoading = true;
+        updateSkinStoreButtons();
+        updateSkinStoreStatus();
+        new Thread(() -> {
+            try {
+                String url = MINESKIN_API + "/skins?size=24" + (after.isEmpty() ? "" : "&after=" + URLEncoder.encode(after, StandardCharsets.UTF_8));
+                Map<String, Object> root = asMap(MiniJson.parse(httpGet(url)));
+                List<StoreSkin> found = new ArrayList<>();
+                String next = "";
+                if (root != null) {
+                    for (Object o : asList(root.get("skins"))) {
+                        Map<String, Object> s = asMap(o);
+                        if (s == null) {
+                            continue;
+                        }
+                        String uuid = str(s, "uuid", "");
+                        String texture = str(s, "texture", "");
+                        if (uuid.isEmpty() || texture.isEmpty()) {
+                            continue;
+                        }
+                        found.add(new StoreSkin(uuid, str(s, "shortId", ""), str(s, "name", ""), texture));
+                    }
+                    Map<String, Object> pagination = asMap(root.get("pagination"));
+                    Map<String, Object> nextPage = pagination == null ? null : asMap(pagination.get("next"));
+                    next = nextPage == null ? "" : str(nextPage, "after", "");
+                }
+                final String nextCursor = next;
+                SwingUtilities.invokeLater(() -> {
+                    if (append) {
+                        Set<String> known = new HashSet<>();
+                        for (StoreSkin s : storeSkins) {
+                            known.add(s.id);
+                        }
+                        for (StoreSkin s : found) {
+                            if (known.add(s.id)) {
+                                storeSkins.add(s);
+                            }
+                        }
+                    } else {
+                        storeSkins = found;
+                        if (skinStoreScroll != null) {
+                            skinStoreScroll.getViewport().setViewPosition(new Point(0, 0));
+                        }
+                    }
+                    storeNextCursor = nextCursor;
+                    storeLoading = false;
+                    storeLoadedOnce = true;
+                    if (skinStoreGrid != null) {
+                        skinStoreGrid.updateItems();
+                    }
+                    updateSkinStoreButtons();
+                    updateSkinStoreStatus();
+                    requestStoreImages();
+                });
+            } catch (Throwable ex) {
+                SwingUtilities.invokeLater(() -> {
+                    storeLoading = false;
+                    storeLoadedOnce = true;
+                    updateSkinStoreButtons();
+                    if (skinStoreStatus != null) {
+                        skinStoreStatus.setText("Skinler yüklenemedi: " + ex.getMessage() + " • Yenile ile tekrar dene");
+                    }
+                });
+            }
+        }, "Judycraft-SkinStore").start();
+    }
+
+    private static void requestStoreImages() {
+        for (StoreSkin item : storeSkins) {
+            final String texture = item.texture;
+            if (STORE_SKIN_IMAGES.containsKey(texture) || STORE_SKIN_IMAGE_FAILED.contains(texture) || !STORE_SKIN_IMAGE_PENDING.add(texture)) {
+                continue;
+            }
+            SKIN_IMAGE_POOL.execute(() -> {
+                try {
+                    BufferedImage img = fetchImage(MINESKIN_TEXTURE_URL + texture);
+                    if (img != null) {
+                        if (STORE_SKIN_IMAGES.size() > 400) {
+                            STORE_SKIN_IMAGES.clear();
+                        }
+                        STORE_SKIN_IMAGES.put(texture, img);
+                        SwingUtilities.invokeLater(() -> {
+                            if (skinStoreGrid != null) {
+                                skinStoreGrid.repaint();
+                            }
+                        });
+                    } else {
+                        STORE_SKIN_IMAGE_FAILED.add(texture);
+                    }
+                } catch (Throwable ex) {
+                    STORE_SKIN_IMAGE_FAILED.add(texture);
+                } finally {
+                    STORE_SKIN_IMAGE_PENDING.remove(texture);
+                }
+            });
+        }
+    }
+
+    private static void handleStoreCardClick(StoreSkin item) {
+        if (item == null || item.downloading) {
+            return;
+        }
+        ensureLibraryLoaded();
+        LibrarySkin lib = findLibrarySkin(item.id);
+        if (lib != null) {
+            if (isActiveLibrarySkin(lib.id)) {
+                if (statusLabel != null) {
+                    statusLabel.setText("Bu skin zaten kullanılıyor: " + lib.name);
+                }
+                return;
+            }
+            applyLibrarySkin(lib);
+            if (skinStoreGrid != null) {
+                skinStoreGrid.repaint();
+            }
+            updateSkinStoreStatus();
+            return;
+        }
+        downloadStoreSkin(item);
+    }
+
+    private static void downloadStoreSkin(StoreSkin item) {
+        item.downloading = true;
+        if (skinStoreGrid != null) {
+            skinStoreGrid.repaint();
+        }
+        if (statusLabel != null) {
+            statusLabel.setText("Skin indiriliyor: " + displayStoreName(item));
+        }
+        new Thread(() -> {
+            try {
+                String variant = "classic";
+                String skinUrl = MINESKIN_TEXTURE_URL + item.texture;
+                try {
+                    Map<String, Object> detailRoot = asMap(MiniJson.parse(httpGet(MINESKIN_API + "/skins/" + URLEncoder.encode(item.id, StandardCharsets.UTF_8))));
+                    Map<String, Object> skinObj = detailRoot == null ? null : asMap(detailRoot.get("skin"));
+                    if (skinObj != null) {
+                        String v = str(skinObj, "variant", "");
+                        if (!v.isEmpty()) {
+                            variant = v;
+                        }
+                        Map<String, Object> texture = asMap(skinObj.get("texture"));
+                        Map<String, Object> urlObj = texture == null ? null : asMap(texture.get("url"));
+                        String u = urlObj == null ? "" : str(urlObj, "skin", "");
+                        if (u.startsWith("http")) {
+                            skinUrl = u;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                Path dir = skinLibraryDir();
+                Files.createDirectories(dir);
+                Path target = dir.resolve(item.id + ".png");
+                downloadFile(skinUrl, target);
+                BufferedImage image = ImageIO.read(target.toFile());
+                if (image == null || image.getWidth() != 64 || (image.getHeight() != 64 && image.getHeight() != 32)) {
+                    Files.deleteIfExists(target);
+                    throw new IOException("Geçersiz skin dosyası");
+                }
+                final String displayName = displayStoreName(item);
+                final String finalVariant = variant;
+                SwingUtilities.invokeLater(() -> {
+                    item.downloading = false;
+                    addLibrarySkin(new LibrarySkin(item.id, displayName, finalVariant, image));
+                    if (skinStoreGrid != null) {
+                        skinStoreGrid.repaint();
+                    }
+                    updateSkinStoreStatus();
+                    if (statusLabel != null) {
+                        statusLabel.setText("Kütüphaneye eklendi: " + displayName + " • tekrar tıkla ve kullan");
+                    }
+                });
+            } catch (Throwable ex) {
+                SwingUtilities.invokeLater(() -> {
+                    item.downloading = false;
+                    if (skinStoreGrid != null) {
+                        skinStoreGrid.repaint();
+                    }
+                    if (statusLabel != null) {
+                        statusLabel.setText("Skin indirilemedi: " + ex.getMessage());
+                    }
+                });
+            }
+        }, "Judycraft-SkinDownload").start();
+    }
+
+    private static String fitText(FontMetrics fm, String text, int maxWidth) {
+        if (text == null) {
+            return "";
+        }
+        if (fm.stringWidth(text) <= maxWidth) {
+            return text;
+        }
+        int end = text.length();
+        while (end > 0 && fm.stringWidth(text.substring(0, end) + "...") > maxWidth) {
+            end--;
+        }
+        return text.substring(0, end) + "...";
+    }
+
+    private static void paintSkinCard(Graphics2D g2, int x, int y, int cardW, int cardH, BufferedImage skin, boolean slim, String name, String footer, Color footerBg, Color footerFg, boolean hovered) {
+        g2.setColor(hovered ? new Color(32, 42, 58, 238) : new Color(22, 28, 40, 220));
+        g2.fillRoundRect(x, y, cardW, cardH, 12, 12);
+        g2.setColor(hovered ? new Color(104, 170, 224, 180) : new Color(255, 255, 255, 28));
+        g2.setStroke(new BasicStroke(1f));
+        g2.drawRoundRect(x, y, cardW - 1, cardH - 1, 12, 12);
+
+        int pw = 48;
+        int ph = 96;
+        int px = x + (cardW - pw) / 2;
+        int py = y + 6;
+        if (skin != null) {
+            BufferedImage body = PlayerPreviewPanel.buildFrontView(skin, slim);
+            if (body != null) {
+                Object oldInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                g2.drawImage(body, px, py, pw, ph, null);
+                if (oldInterp != null) {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterp);
+                }
+            }
+        } else {
+            g2.setColor(new Color(255, 255, 255, 16));
+            g2.fillRoundRect(px + 4, py + 8, pw - 8, ph - 16, 8, 8);
+            g2.setColor(new Color(140, 150, 166));
+            g2.setFont(uiFont(Font.PLAIN, 10));
+            FontMetrics fmWait = g2.getFontMetrics();
+            String waitText = "yükleniyor";
+            g2.drawString(waitText, px + (pw - fmWait.stringWidth(waitText)) / 2, py + ph / 2);
+        }
+
+        g2.setFont(uiFont(Font.BOLD, 11));
+        FontMetrics fmName = g2.getFontMetrics();
+        String shownName = fitText(fmName, name, cardW - 14);
+        g2.setColor(new Color(232, 238, 246));
+        g2.drawString(shownName, x + (cardW - fmName.stringWidth(shownName)) / 2, y + 118);
+
+        int fw = cardW - 24;
+        int fh = 24;
+        int fx = x + 12;
+        int fy = y + cardH - 8 - fh;
+        g2.setColor(footerBg);
+        g2.fillRoundRect(fx, fy, fw, fh, 8, 8);
+        g2.setColor(new Color(255, 255, 255, 26));
+        g2.drawRoundRect(fx, fy, fw - 1, fh - 1, 8, 8);
+        g2.setFont(uiFont(Font.BOLD, 11));
+        FontMetrics fmFooter = g2.getFontMetrics();
+        g2.setColor(footerFg);
+        g2.drawString(footer, fx + (fw - fmFooter.stringWidth(footer)) / 2, fy + (fh - fmFooter.getHeight()) / 2 + fmFooter.getAscent());
     }
 
     private static void openModsFolder() {
@@ -3927,6 +4474,318 @@ public class JudycraftLauncher {
             g2.setFont(getFont());
             drawCenteredText(g2, text, w, h, 0, selected ? Color.WHITE : new Color(196, 204, 218), false);
             g2.dispose();
+        }
+    }
+
+    private static class StoreSkin {
+        final String id;
+        final String shortId;
+        final String name;
+        final String texture;
+        boolean downloading;
+
+        StoreSkin(String id, String shortId, String name, String texture) {
+            this.id = id;
+            this.shortId = shortId;
+            this.name = name;
+            this.texture = texture;
+        }
+    }
+
+    private static class LibrarySkin {
+        final String id;
+        final String name;
+        final String variant;
+        final BufferedImage image;
+
+        LibrarySkin(String id, String name, String variant, BufferedImage image) {
+            this.id = id;
+            this.name = name;
+            this.variant = variant;
+            this.image = image;
+        }
+    }
+
+    private static class SkinStoreGrid extends JPanel {
+        private static final int COLS = 5;
+        private static final int CARD_W = 144;
+        private static final int CARD_H = 160;
+        private static final int GAP_X = 12;
+        private static final int GAP_Y = 12;
+        private static final int PAD = 4;
+        private int hover = -1;
+
+        SkinStoreGrid() {
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    int idx = indexAt(e.getX(), e.getY());
+                    if (idx >= 0) {
+                        playClickSound();
+                        handleStoreCardClick(storeSkins.get(idx));
+                    }
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    if (hover != -1) {
+                        hover = -1;
+                        repaint();
+                    }
+                }
+            });
+            addMouseMotionListener(new MouseMotionAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    int idx = indexAt(e.getX(), e.getY());
+                    if (idx != hover) {
+                        hover = idx;
+                        repaint();
+                    }
+                }
+            });
+        }
+
+        void updateItems() {
+            int rows = Math.max(1, (storeSkins.size() + COLS - 1) / COLS);
+            int h = PAD * 2 + rows * CARD_H + Math.max(0, rows - 1) * GAP_Y;
+            setPreferredSize(new Dimension(788, Math.max(326, h)));
+            revalidate();
+            repaint();
+        }
+
+        private int gridStartX() {
+            int gridW = COLS * CARD_W + (COLS - 1) * GAP_X;
+            return Math.max(PAD, (getWidth() - gridW) / 2);
+        }
+
+        private int indexAt(int px, int py) {
+            int x = px - gridStartX();
+            int y = py - PAD;
+            if (x < 0 || y < 0) {
+                return -1;
+            }
+            int col = x / (CARD_W + GAP_X);
+            int row = y / (CARD_H + GAP_Y);
+            if (col >= COLS) {
+                return -1;
+            }
+            if (x - col * (CARD_W + GAP_X) > CARD_W || y - row * (CARD_H + GAP_Y) > CARD_H) {
+                return -1;
+            }
+            int idx = row * COLS + col;
+            return idx < storeSkins.size() ? idx : -1;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.clip(getVisibleRect());
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            if (storeSkins.isEmpty()) {
+                g2.setFont(uiFont(Font.PLAIN, 12));
+                g2.setColor(new Color(160, 169, 184));
+                String msg = storeLoading || !storeLoadedOnce ? "Önerilen skinler yükleniyor..." : "Skin bulunamadı. Yenile'ye bas.";
+                g2.drawString(msg, 12, 34);
+                g2.dispose();
+                return;
+            }
+            ensureLibraryLoaded();
+            int startX = gridStartX();
+            for (int i = 0; i < storeSkins.size(); i++) {
+                StoreSkin item = storeSkins.get(i);
+                int col = i % COLS;
+                int row = i / COLS;
+                int x = startX + col * (CARD_W + GAP_X);
+                int y = PAD + row * (CARD_H + GAP_Y);
+                LibrarySkin lib = findLibrarySkin(item.id);
+                boolean active = lib != null && isActiveLibrarySkin(lib.id);
+                String footer;
+                Color bg;
+                Color fg;
+                if (item.downloading) {
+                    footer = "İndiriliyor...";
+                    bg = new Color(58, 68, 88, 230);
+                    fg = new Color(206, 214, 226);
+                } else if (active) {
+                    footer = "Kullanılıyor";
+                    bg = new Color(38, 76, 52, 238);
+                    fg = new Color(182, 236, 196);
+                } else if (lib != null) {
+                    footer = "Kullan";
+                    bg = new Color(52, 92, 132, 238);
+                    fg = Color.WHITE;
+                } else {
+                    footer = "İndir";
+                    bg = new Color(46, 96, 62, 238);
+                    fg = Color.WHITE;
+                }
+                boolean slim = lib != null && "slim".equalsIgnoreCase(lib.variant);
+                paintSkinCard(g2, x, y, CARD_W, CARD_H, STORE_SKIN_IMAGES.get(item.texture), slim, displayStoreName(item), footer, bg, fg, i == hover);
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class SkinLibraryGrid extends JPanel {
+        private static final int COLS = 4;
+        private static final int CARD_W = 136;
+        private static final int CARD_H = 160;
+        private static final int GAP_X = 12;
+        private static final int GAP_Y = 12;
+        private static final int PAD = 4;
+        private int hover = -1;
+
+        SkinLibraryGrid() {
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    int idx = indexAt(e.getX(), e.getY());
+                    if (idx >= 0 && idx < librarySkins.size()) {
+                        playClickSound();
+                        applyLibrarySkin(librarySkins.get(idx));
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    if (hover != -1) {
+                        hover = -1;
+                        repaint();
+                    }
+                }
+            });
+            addMouseMotionListener(new MouseMotionAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    int idx = indexAt(e.getX(), e.getY());
+                    if (idx != hover) {
+                        hover = idx;
+                        repaint();
+                    }
+                }
+            });
+        }
+
+        void updateItems() {
+            int rows = Math.max(1, (librarySkins.size() + COLS - 1) / COLS);
+            int h = PAD * 2 + rows * CARD_H + Math.max(0, rows - 1) * GAP_Y;
+            setPreferredSize(new Dimension(580, Math.max(380, h)));
+            revalidate();
+            repaint();
+        }
+
+        private int gridStartX() {
+            int gridW = COLS * CARD_W + (COLS - 1) * GAP_X;
+            return Math.max(PAD, (getWidth() - gridW) / 2);
+        }
+
+        private int indexAt(int px, int py) {
+            int x = px - gridStartX();
+            int y = py - PAD;
+            if (x < 0 || y < 0) {
+                return -1;
+            }
+            int col = x / (CARD_W + GAP_X);
+            int row = y / (CARD_H + GAP_Y);
+            if (col >= COLS) {
+                return -1;
+            }
+            if (x - col * (CARD_W + GAP_X) > CARD_W || y - row * (CARD_H + GAP_Y) > CARD_H) {
+                return -1;
+            }
+            int idx = row * COLS + col;
+            return idx < librarySkins.size() ? idx : -1;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.clip(getVisibleRect());
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            if (librarySkins.isEmpty()) {
+                g2.setFont(uiFont(Font.PLAIN, 12));
+                g2.setColor(new Color(160, 169, 184));
+                g2.drawString("Kütüphane boş. Skin sekmesinden beğendiğin skinleri indir.", 12, 34);
+                g2.dispose();
+                return;
+            }
+            int startX = gridStartX();
+            for (int i = 0; i < librarySkins.size(); i++) {
+                LibrarySkin entry = librarySkins.get(i);
+                int col = i % COLS;
+                int row = i / COLS;
+                int x = startX + col * (CARD_W + GAP_X);
+                int y = PAD + row * (CARD_H + GAP_Y);
+                boolean active = isActiveLibrarySkin(entry.id);
+                String footer = active ? "Kullanılıyor" : "Kullan";
+                Color bg = active ? new Color(38, 76, 52, 238) : new Color(46, 96, 62, 238);
+                Color fg = active ? new Color(182, 236, 196) : Color.WHITE;
+                paintSkinCard(g2, x, y, CARD_W, CARD_H, entry.image, "slim".equalsIgnoreCase(entry.variant), entry.name, footer, bg, fg, i == hover);
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class SkinLibraryDialog extends JDialog {
+        private final SkinLibraryGrid grid;
+        private final JLabel info;
+
+        SkinLibraryDialog(JFrame owner) {
+            super(owner, "Skin Kütüphanesi", true);
+            setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+            DialogBg panel = new DialogBg();
+            panel.setLayout(null);
+            panel.setPreferredSize(new Dimension(640, 530));
+
+            JLabel title = new JLabel("SKİN KÜTÜPHANESİ");
+            title.setForeground(Color.WHITE);
+            title.setFont(displayFont(Font.BOLD, 17));
+            title.setBounds(24, 18, 420, 24);
+            panel.add(title);
+
+            info = new JLabel();
+            info.setForeground(TEXT_DIM);
+            info.setFont(uiFont(Font.PLAIN, 11));
+            info.setBounds(24, 46, 592, 16);
+            if (librarySkins.isEmpty()) {
+                info.setText("Kütüphane boş. Skin sekmesinden beğendiğin skinleri indir.");
+            } else {
+                info.setText(librarySkins.size() + " skin kütüphanede • beğendiğine tıkla, hemen uygulanır");
+            }
+            panel.add(info);
+
+            grid = new SkinLibraryGrid();
+            grid.updateItems();
+            JScrollPane scroll = new JScrollPane(grid, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            scroll.setBounds(24, 72, 592, 380);
+            scroll.setOpaque(false);
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            scroll.getViewport().setOpaque(false);
+            scroll.getViewport().setBackground(new Color(0, 0, 0, 0));
+            scroll.getVerticalScrollBar().setUnitIncrement(48);
+            scroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+            panel.add(scroll);
+
+            FlatButton closeButton = new FlatButton("Kapat", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 10);
+            closeButton.setFont(uiFont(Font.BOLD, 13));
+            closeButton.setBounds(456, 470, 160, 40);
+            closeButton.addActionListener(e -> dispose());
+            panel.add(closeButton);
+
+            setContentPane(panel);
+            pack();
+            setResizable(false);
+            setLocationRelativeTo(owner);
         }
     }
 
