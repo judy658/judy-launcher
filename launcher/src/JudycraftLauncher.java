@@ -95,7 +95,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.0";
+    private static final String LAUNCHER_VERSION = "1.3.1";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -200,8 +200,12 @@ public class JudycraftLauncher {
     private static FlatButton skinRefreshButton;
     private static List<StoreSkin> storeSkins = new ArrayList<>();
     private static String storeNextCursor = "";
+    private static String storeQuery = "";
     private static boolean storeLoading = false;
+    private static boolean storeLoadingAppend = false;
     private static boolean storeLoadedOnce = false;
+    private static DarkTextField skinSearchField;
+    private static FlatButton skinClearButton;
     private static final Map<String, BufferedImage> STORE_SKIN_IMAGES = new ConcurrentHashMap<>();
     private static final Set<String> STORE_SKIN_IMAGE_FAILED = ConcurrentHashMap.newKeySet();
     private static final Set<String> STORE_SKIN_IMAGE_PENDING = ConcurrentHashMap.newKeySet();
@@ -1588,35 +1592,61 @@ public class JudycraftLauncher {
         skinHeader.setBounds(22, 14, 260, 18);
         skinCard.add(skinHeader);
 
-        JLabel skinSub = new JLabel("MineSkin'ten yeni paylaşılan skinler. Beğendiğine tıkla, kütüphanene insin.");
-        skinSub.setForeground(new Color(150, 160, 176));
-        skinSub.setFont(uiFont(Font.PLAIN, 11));
-        skinSub.setBounds(22, 34, 600, 14);
-        skinCard.add(skinSub);
-
         skinRefreshButton = new FlatButton("Yenile", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
         skinRefreshButton.setFont(uiFont(Font.BOLD, 12));
-        skinRefreshButton.setBounds(636, 16, 80, 34);
-        skinRefreshButton.setToolTipText("Yeni skinleri baştan yükle");
+        skinRefreshButton.setBounds(636, 10, 80, 32);
+        skinRefreshButton.setToolTipText("Listeyi yenile");
         skinRefreshButton.addActionListener(e -> loadSkinStore(false));
         skinCard.add(skinRefreshButton);
 
         skinMoreButton = new FlatButton("Daha Fazla", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
         skinMoreButton.setFont(uiFont(Font.BOLD, 12));
-        skinMoreButton.setBounds(724, 16, 100, 34);
+        skinMoreButton.setBounds(724, 10, 100, 32);
         skinMoreButton.setToolTipText("Daha fazla skin yükle");
         skinMoreButton.addActionListener(e -> loadSkinStore(true));
         skinCard.add(skinMoreButton);
 
+        skinSearchField = new DarkTextField("");
+        skinSearchField.setHorizontalAlignment(JTextField.LEFT);
+        skinSearchField.setFont(uiFont(Font.PLAIN, 13));
+        skinSearchField.setBounds(22, 40, 250, 34);
+        skinSearchField.addActionListener(e -> loadSkinStore(false));
+        skinCard.add(skinSearchField);
+
+        FlatButton skinSearchButton = new FlatButton("Ara", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        skinSearchButton.setFont(uiFont(Font.BOLD, 12));
+        skinSearchButton.setBounds(280, 40, 70, 34);
+        skinSearchButton.setToolTipText("Skin ara (ad veya etiket)");
+        skinSearchButton.addActionListener(e -> loadSkinStore(false));
+        skinCard.add(skinSearchButton);
+
+        skinClearButton = new FlatButton("Temizle", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        skinClearButton.setFont(uiFont(Font.BOLD, 12));
+        skinClearButton.setBounds(358, 40, 94, 34);
+        skinClearButton.setToolTipText("Aramayı temizle ve yeni skinlere dön");
+        skinClearButton.addActionListener(e -> {
+            if (skinSearchField != null) {
+                skinSearchField.setText("");
+            }
+            loadSkinStore(false);
+        });
+        skinCard.add(skinClearButton);
+
+        JLabel skinSearchHint = new JLabel("Ad veya etiket yaz (ör. zombie, anime, ejderha)");
+        skinSearchHint.setForeground(new Color(140, 150, 166));
+        skinSearchHint.setFont(uiFont(Font.PLAIN, 11));
+        skinSearchHint.setBounds(466, 50, 360, 16);
+        skinCard.add(skinSearchHint);
+
         skinStoreStatus = new JLabel(" ");
         skinStoreStatus.setForeground(new Color(150, 160, 176));
         skinStoreStatus.setFont(uiFont(Font.PLAIN, 11));
-        skinStoreStatus.setBounds(22, 52, 780, 14);
+        skinStoreStatus.setBounds(22, 80, 780, 14);
         skinCard.add(skinStoreStatus);
 
         skinStoreGrid = new SkinStoreGrid();
         skinStoreScroll = new JScrollPane(skinStoreGrid, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        skinStoreScroll.setBounds(20, 70, 804, 326);
+        skinStoreScroll.setBounds(20, 98, 804, 298);
         skinStoreScroll.setOpaque(false);
         skinStoreScroll.setBorder(BorderFactory.createEmptyBorder());
         skinStoreScroll.getViewport().setOpaque(false);
@@ -2600,11 +2630,21 @@ public class JudycraftLauncher {
             return;
         }
         if (storeLoading) {
-            skinStoreStatus.setText(storeSkins.isEmpty() ? "Önerilen skinler yükleniyor..." : "Daha fazla skin yükleniyor...");
+            if (!storeLoadingAppend) {
+                skinStoreStatus.setText(storeQuery.isEmpty() ? "Önerilen skinler yükleniyor..." : "\"" + storeQuery + "\" aranıyor...");
+            } else {
+                skinStoreStatus.setText(storeQuery.isEmpty() ? "Daha fazla skin yükleniyor..." : "\"" + storeQuery + "\" için daha fazla sonuç yükleniyor...");
+            }
             return;
         }
         if (storeSkins.isEmpty()) {
-            skinStoreStatus.setText(storeLoadedOnce ? "Skin bulunamadı. Yenile'ye bas." : " ");
+            if (!storeLoadedOnce) {
+                skinStoreStatus.setText(" ");
+            } else if (storeQuery.isEmpty()) {
+                skinStoreStatus.setText("Skin bulunamadı. Yenile'ye bas.");
+            } else {
+                skinStoreStatus.setText("\"" + storeQuery + "\" için sonuç bulunamadı. Başka bir kelime dene.");
+            }
             return;
         }
         ensureLibraryLoaded();
@@ -2614,7 +2654,8 @@ public class JudycraftLauncher {
                 inLibrary++;
             }
         }
-        skinStoreStatus.setText(storeSkins.size() + " skin gösteriliyor • " + inLibrary + " tanesi kütüphanede • tıkla ve indir");
+        String prefix = storeQuery.isEmpty() ? storeSkins.size() + " skin gösteriliyor" : "\"" + storeQuery + "\" için " + storeSkins.size() + " sonuç";
+        skinStoreStatus.setText(prefix + " • " + inLibrary + " tanesi kütüphanede • tıkla ve indir");
     }
 
     private static String displayStoreName(StoreSkin item) {
@@ -2629,16 +2670,30 @@ public class JudycraftLauncher {
         if (storeLoading) {
             return;
         }
+        String query = skinSearchField != null ? skinSearchField.getText().trim() : "";
+        if (!append) {
+            storeQuery = query;
+            storeNextCursor = "";
+        }
         final String after = append ? storeNextCursor : "";
         if (append && after.isEmpty()) {
             return;
         }
+        final String activeQuery = storeQuery;
         storeLoading = true;
+        storeLoadingAppend = append;
         updateSkinStoreButtons();
         updateSkinStoreStatus();
         new Thread(() -> {
             try {
-                String url = MINESKIN_API + "/skins?size=24" + (after.isEmpty() ? "" : "&after=" + URLEncoder.encode(after, StandardCharsets.UTF_8));
+                StringBuilder urlBuilder = new StringBuilder(MINESKIN_API).append("/skins?size=24");
+                if (!activeQuery.isEmpty()) {
+                    urlBuilder.append("&filter=").append(URLEncoder.encode(activeQuery, StandardCharsets.UTF_8).replace("+", "%20"));
+                }
+                if (!after.isEmpty()) {
+                    urlBuilder.append("&after=").append(URLEncoder.encode(after, StandardCharsets.UTF_8));
+                }
+                String url = urlBuilder.toString();
                 Map<String, Object> root = asMap(MiniJson.parse(httpGet(url)));
                 List<StoreSkin> found = new ArrayList<>();
                 String next = "";
@@ -4589,7 +4644,14 @@ public class JudycraftLauncher {
             if (storeSkins.isEmpty()) {
                 g2.setFont(uiFont(Font.PLAIN, 12));
                 g2.setColor(new Color(160, 169, 184));
-                String msg = storeLoading || !storeLoadedOnce ? "Önerilen skinler yükleniyor..." : "Skin bulunamadı. Yenile'ye bas.";
+                String msg;
+                if (storeLoading || !storeLoadedOnce) {
+                    msg = storeQuery.isEmpty() ? "Önerilen skinler yükleniyor..." : "\"" + storeQuery + "\" aranıyor...";
+                } else if (storeQuery.isEmpty()) {
+                    msg = "Skin bulunamadı. Yenile'ye bas.";
+                } else {
+                    msg = "\"" + storeQuery + "\" için sonuç bulunamadı. Başka bir kelime dene.";
+                }
                 g2.drawString(msg, 12, 34);
                 g2.dispose();
                 return;
