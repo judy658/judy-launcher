@@ -24,3 +24,8 @@ server/*
 # Oyun ici cache ve gecici dosyalar
 server/judycraft-server-info.properties
 *.log
+
+# Guncelleme gecici dosyalari
+launcher/JudycraftLauncher.jar.new
+launcher/JudycraftLauncher.tmp
+launcher/update.bat

@@ -19,10 +19,12 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -47,6 +49,9 @@ import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.Clip;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -83,6 +88,8 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
+    private static final String LAUNCHER_VERSION = "1.1.0";
+    private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
     private static Path runDir;
@@ -131,6 +138,7 @@ public class JudycraftLauncher {
     private static NavTab navProfile;
     private static NavTab navMods;
     private static NavTab navProfiles;
+    private static NavTab navSettings;
     private static String activeTab = "play";
     private static JLabel playProfileNameLabel;
     private static JLabel playProfileMetaLabel;
@@ -149,6 +157,26 @@ public class JudycraftLauncher {
     private static String serverInfoUrl = "";
     private static boolean specialServerVisible = true;
     private static boolean specialServerModded = false;
+    private static Font pixelFont;
+    private static BufferedImage buttonNormal;
+    private static BufferedImage buttonHighlighted;
+    private static BufferedImage buttonDisabled;
+    private static BufferedImage checkboxNormal;
+    private static BufferedImage checkboxHighlighted;
+    private static BufferedImage checkboxSelected;
+    private static BufferedImage checkboxSelectedHighlighted;
+    private static Clip clickClip;
+    private static boolean clickLoaded = false;
+    private static boolean updateAvailable = false;
+    private static String updateJarUrl = "";
+    private static String updateVersion = "";
+    private static boolean updateChecking = false;
+    private static JLabel updateStatusLabel;
+    private static FlatButton updateNowButton;
+    private static FlatButton updateCheckButton;
+    private static JLabel playRamSummary;
+    private static JLabel playResSummary;
+    private static JLabel playFabricSummary;
     private static final LinkedHashMap<String, String> specialServerMods = new LinkedHashMap<>();
     private static JLabel serverNameLabel;
     private static JLabel serverAddressLabel;
@@ -165,6 +193,7 @@ public class JudycraftLauncher {
         assetsDir = root.resolve("assets");
         propsFile = root.resolve("launcher.properties");
         logFile = runDir.resolve("logs").resolve("launcher-game.log");
+        loadUiAssets();
         loadProps();
         loadProfiles();
         loadSpecialServerInfo();
@@ -197,6 +226,9 @@ public class JudycraftLauncher {
     }
 
     private static Font uiFont(int style, int size) {
+        if (pixelFont != null) {
+            return pixelFont.deriveFont(style, (float) size);
+        }
         String[] preferred = {"Segoe UI", "Arial"};
         List<String> available = Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
         for (String name : preferred) {
@@ -208,6 +240,9 @@ public class JudycraftLauncher {
     }
 
     private static Font displayFont(int style, int size) {
+        if (pixelFont != null) {
+            return pixelFont.deriveFont(style, (float) size);
+        }
         String[] preferred = {"Bahnschrift", "Segoe UI Black", "Segoe UI", "Arial"};
         List<String> available = Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
         for (String name : preferred) {
@@ -216,6 +251,113 @@ public class JudycraftLauncher {
             }
         }
         return new Font(Font.SANS_SERIF, style, size);
+    }
+
+    private static InputStream resourceStream(String path) {
+        return JudycraftLauncher.class.getResourceAsStream(path);
+    }
+
+    private static BufferedImage loadResourceImage(String path) {
+        try (InputStream in = resourceStream(path)) {
+            if (in != null) {
+                return ImageIO.read(in);
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    private static void loadUiAssets() {
+        buttonNormal = loadResourceImage("/button/button.png");
+        buttonHighlighted = loadResourceImage("/button/button_highlighted.png");
+        buttonDisabled = loadResourceImage("/button/button_disabled.png");
+        checkboxNormal = loadResourceImage("/button/checkbox.png");
+        checkboxHighlighted = loadResourceImage("/button/checkbox_highlighted.png");
+        checkboxSelected = loadResourceImage("/button/checkbox_selected.png");
+        checkboxSelectedHighlighted = loadResourceImage("/button/checkbox_selected_highlighted.png");
+        try (InputStream in = resourceStream("/font/minecraft.ttf")) {
+            if (in != null) {
+                pixelFont = Font.createFont(Font.TRUETYPE_FONT, in);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void playClickSound() {
+        try {
+            if (!clickLoaded) {
+                clickLoaded = true;
+                try (InputStream in = resourceStream("/ses/click.wav")) {
+                    if (in != null) {
+                        AudioInputStream audio = AudioSystem.getAudioInputStream(new BufferedInputStream(in));
+                        Clip clip = AudioSystem.getClip();
+                        clip.open(audio);
+                        clickClip = clip;
+                    }
+                }
+            }
+            if (clickClip != null) {
+                clickClip.stop();
+                clickClip.setFramePosition(0);
+                clickClip.start();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void drawNineSlice(Graphics2D g2, BufferedImage img, int x, int y, int w, int h, int border, int scale) {
+        if (img == null || w <= 0 || h <= 0) {
+            return;
+        }
+        int sw = img.getWidth();
+        int sh = img.getHeight();
+        int b = border;
+        int db = b * scale;
+        if (w < db * 2) {
+            scale = 1;
+            db = b;
+        }
+        if (w < db * 2 || h < db * 2) {
+            g2.drawImage(img, x, y, w, h, null);
+            return;
+        }
+        int[] sx = {0, b, sw - b, sw};
+        int[] dx = {x, x + db, x + w - db, x + w};
+        int[] sy = {0, b, sh - b, sh};
+        int[] dy = {y, y + db, y + h - db, y + h};
+        Object oldInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        for (int row = 0; row < 3; row++) {
+            for (int col = 0; col < 3; col++) {
+                int dx0 = dx[col];
+                int dy0 = dy[row];
+                int dw = dx[col + 1] - dx0;
+                int dh = dy[row + 1] - dy0;
+                int sx0 = sx[col];
+                int sy0 = sy[row];
+                int sWid = sx[col + 1] - sx0;
+                int sHei = sy[row + 1] - sy0;
+                if (dw > 0 && dh > 0 && sWid > 0 && sHei > 0) {
+                    g2.drawImage(img, dx0, dy0, dx0 + dw, dy0 + dh, sx0, sy0, sx0 + sWid, sy0 + sHei, null);
+                }
+            }
+        }
+        if (oldInterp != null) {
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterp);
+        }
+    }
+
+    private static void drawCenteredText(Graphics2D g2, String text, int w, int h, int yOffset, Color color, boolean shadow) {
+        g2.setFont(g2.getFont());
+        FontMetrics fm = g2.getFontMetrics();
+        int tx = (w - fm.stringWidth(text)) / 2;
+        int ty = (h - fm.getHeight()) / 2 + fm.getAscent() + yOffset;
+        if (shadow) {
+            g2.setColor(new Color(0, 0, 0, 150));
+            g2.drawString(text, tx + 1, ty + 1);
+        }
+        g2.setColor(color);
+        g2.drawString(text, tx, ty);
     }
 
     private static void loadProps() {
@@ -1005,6 +1147,7 @@ public class JudycraftLauncher {
         if (ramButton != null) {
             ramButton.setText(ramLabel());
         }
+        refreshPlayTab();
     }
 
     private static void saveProps() {
@@ -1134,6 +1277,11 @@ public class JudycraftLauncher {
         navServers.addActionListener(e -> showTab("servers"));
         launcherPanel.add(navServers);
 
+        navSettings = new NavTab("Ayarlar");
+        navSettings.setBounds(488, 76, 86, 34);
+        navSettings.addActionListener(e -> showTab("settings"));
+        launcherPanel.add(navSettings);
+
         contentPanel = new JPanel(new CardLayout());
         contentLayout = (CardLayout) contentPanel.getLayout();
         contentPanel.setOpaque(false);
@@ -1209,66 +1357,34 @@ public class JudycraftLauncher {
         CardPanel controlsCard = new CardPanel(16);
         controlsCard.setBounds(408, 0, 436, 416);
 
-        JLabel controlsHeader = new JLabel("BAŞLATMA AYARLARI");
+        JLabel controlsHeader = new JLabel("OYUNA BAŞLA");
         controlsHeader.setForeground(TEXT_DIM);
         controlsHeader.setFont(uiFont(Font.BOLD, 12));
         controlsHeader.setBounds(24, 18, 260, 18);
         controlsCard.add(controlsHeader);
 
-        JLabel ramText = new JLabel("Bellek");
-        ramText.setForeground(TEXT_DIM);
-        ramText.setFont(uiFont(Font.PLAIN, 13));
-        ramText.setBounds(24, 68, 80, 20);
-        controlsCard.add(ramText);
+        playRamSummary = new JLabel();
+        playRamSummary.setForeground(Color.WHITE);
+        playRamSummary.setFont(uiFont(Font.PLAIN, 15));
+        playRamSummary.setBounds(24, 64, 388, 22);
+        controlsCard.add(playRamSummary);
 
-        ramButton = new FlatButton(ramLabel(), new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 10);
-        ramButton.setFont(uiFont(Font.BOLD, 15));
-        ramButton.setBounds(112, 58, 116, 40);
-        ramButton.setToolTipText("Bellek miktarını değiştirmek için tıkla");
-        ramButton.addActionListener(e -> cycleRam());
-        controlsCard.add(ramButton);
+        playResSummary = new JLabel();
+        playResSummary.setForeground(Color.WHITE);
+        playResSummary.setFont(uiFont(Font.PLAIN, 15));
+        playResSummary.setBounds(24, 96, 388, 22);
+        controlsCard.add(playResSummary);
 
-        JLabel ramHint = new JLabel("Tıkla ve değiştir");
-        ramHint.setForeground(new Color(150, 160, 176));
-        ramHint.setFont(uiFont(Font.PLAIN, 11));
-        ramHint.setBounds(242, 69, 160, 18);
-        controlsCard.add(ramHint);
-
-        boolean customRes = "true".equalsIgnoreCase(props.getProperty("customResolution", "false"));
-        resolutionToggle = new ToggleButton("Özel çözünürlük");
-        resolutionToggle.setSelected(customRes);
-        resolutionToggle.setForeground(Color.WHITE);
-        resolutionToggle.setFont(uiFont(Font.PLAIN, 13));
-        resolutionToggle.setBounds(24, 118, 176, 38);
-        controlsCard.add(resolutionToggle);
-
-        widthField = new DarkTextField(props.getProperty("width", "1280"));
-        widthField.setBounds(214, 118, 72, 38);
-        controlsCard.add(widthField);
-
-        JLabel times = new JLabel("×");
-        times.setForeground(TEXT_DIM);
-        times.setFont(uiFont(Font.BOLD, 16));
-        times.setHorizontalAlignment(JLabel.CENTER);
-        times.setBounds(288, 121, 16, 30);
-        controlsCard.add(times);
-
-        heightField = new DarkTextField(props.getProperty("height", "720"));
-        heightField.setBounds(306, 118, 72, 38);
-        controlsCard.add(heightField);
-
-        Runnable updateResFields = () -> {
-            boolean enabled = resolutionToggle.isSelected();
-            widthField.setEnabled(enabled);
-            heightField.setEnabled(enabled);
-        };
-        resolutionToggle.addActionListener(e -> updateResFields.run());
-        updateResFields.run();
+        playFabricSummary = new JLabel();
+        playFabricSummary.setForeground(Color.WHITE);
+        playFabricSummary.setFont(uiFont(Font.PLAIN, 15));
+        playFabricSummary.setBounds(24, 128, 388, 22);
+        controlsCard.add(playFabricSummary);
 
         JLabel launchNote = new JLabel("Fabric ve modlar profil başına kaydedilir.");
         launchNote.setForeground(new Color(150, 160, 176));
         launchNote.setFont(uiFont(Font.PLAIN, 11));
-        launchNote.setBounds(24, 198, 380, 18);
+        launchNote.setBounds(24, 198, 388, 36);
         controlsCard.add(launchNote);
 
         launchButton = new FlatButton("OYUNA BAŞLA", new Color(72, 172, 92), new Color(88, 196, 110), new Color(54, 138, 72), Color.WHITE, 14);
@@ -1422,60 +1538,36 @@ public class JudycraftLauncher {
         modsHeader.setBounds(22, 18, 220, 18);
         modsCard.add(modsHeader);
 
-        fabricToggle = new ToggleButton("Fabric ile başlat");
-        fabricToggle.setSelected(fabricEnabled);
-        fabricToggle.setForeground(Color.WHITE);
-        fabricToggle.setFont(uiFont(Font.PLAIN, 13));
-        fabricToggle.setBounds(22, 46, 166, 36);
-        fabricToggle.setToolTipText("Fabric Loader ile başlatır; modlar aktif profilin mods klasöründen yüklenir");
-        fabricToggle.addActionListener(e -> {
-            if (suppressFabricEvent) {
-                return;
-            }
-            fabricEnabled = fabricToggle.isSelected();
-            Profile p = activeProfile();
-            if (p != null) {
-                p.fabric = fabricEnabled;
-                saveProfiles();
-            }
-            saveProps();
-            updateModsInfo();
-            refreshPlayTab();
-            syncSpecialServerToProfiles();
-            updateSpecialServerStateLabel();
-        });
-        modsCard.add(fabricToggle);
-
         modsInfoLabel = new JLabel();
         modsInfoLabel.setForeground(TEXT_DIM);
-        modsInfoLabel.setFont(uiFont(Font.PLAIN, 11));
-        modsInfoLabel.setBounds(198, 54, 150, 22);
+        modsInfoLabel.setFont(uiFont(Font.PLAIN, 12));
+        modsInfoLabel.setBounds(504, 54, 220, 22);
         modsCard.add(modsInfoLabel);
 
         FlatButton browserButton = new FlatButton("Mod Ara / İndir...", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
-        browserButton.setFont(uiFont(Font.BOLD, 11));
-        browserButton.setBounds(356, 46, 150, 36);
+        browserButton.setFont(uiFont(Font.BOLD, 12));
+        browserButton.setBounds(22, 46, 162, 38);
         browserButton.setToolTipText("Modrinth'ten 26.1 + Fabric uyumlu mod ara ve indir");
         browserButton.addActionListener(e -> openModBrowser());
         modsCard.add(browserButton);
 
         FlatButton updateButton = new FlatButton("Güncelle", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
-        updateButton.setFont(uiFont(Font.BOLD, 11));
-        updateButton.setBounds(514, 46, 88, 36);
+        updateButton.setFont(uiFont(Font.BOLD, 12));
+        updateButton.setBounds(192, 46, 96, 38);
         updateButton.setToolTipText("Kurulu modlar için güncelleme kontrol et");
         updateButton.addActionListener(e -> checkModUpdates());
         modsCard.add(updateButton);
 
         FlatButton openModsButton = new FlatButton("Klasörü Aç", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
-        openModsButton.setFont(uiFont(Font.BOLD, 11));
-        openModsButton.setBounds(610, 46, 106, 36);
+        openModsButton.setFont(uiFont(Font.BOLD, 12));
+        openModsButton.setBounds(296, 46, 120, 38);
         openModsButton.setToolTipText("Aktif profilin mods klasörünü açar");
         openModsButton.addActionListener(e -> openModsFolder());
         modsCard.add(openModsButton);
 
         FlatButton refreshModsButton = new FlatButton("Yenile", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
-        refreshModsButton.setFont(uiFont(Font.BOLD, 11));
-        refreshModsButton.setBounds(724, 46, 98, 36);
+        refreshModsButton.setFont(uiFont(Font.BOLD, 12));
+        refreshModsButton.setBounds(424, 46, 70, 38);
         refreshModsButton.setToolTipText("Mod listesini yenile");
         refreshModsButton.addActionListener(e -> {
             scanMods();
@@ -1641,6 +1733,156 @@ public class JudycraftLauncher {
         serversPanel.add(serversCard);
         contentPanel.add(serversPanel, "servers");
 
+        // ===== AYARLAR SEKMESI =====
+        JPanel settingsPanel = new JPanel(null);
+        settingsPanel.setOpaque(false);
+
+        CardPanel startCard = new CardPanel(16);
+        startCard.setBounds(0, 0, 460, 416);
+
+        JLabel startHeader = new JLabel("BAŞLATMA AYARLARI");
+        startHeader.setForeground(TEXT_DIM);
+        startHeader.setFont(uiFont(Font.BOLD, 12));
+        startHeader.setBounds(24, 18, 260, 18);
+        startCard.add(startHeader);
+
+        JLabel ramText = new JLabel("Bellek");
+        ramText.setForeground(TEXT_DIM);
+        ramText.setFont(uiFont(Font.PLAIN, 14));
+        ramText.setBounds(24, 68, 80, 20);
+        startCard.add(ramText);
+
+        ramButton = new FlatButton(ramLabel(), new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 10);
+        ramButton.setFont(uiFont(Font.BOLD, 16));
+        ramButton.setBounds(112, 58, 122, 42);
+        ramButton.setToolTipText("Bellek miktarını değiştirmek için tıkla");
+        ramButton.addActionListener(e -> cycleRam());
+        startCard.add(ramButton);
+
+        JLabel ramHint = new JLabel("Tıkla ve değiştir");
+        ramHint.setForeground(new Color(150, 160, 176));
+        ramHint.setFont(uiFont(Font.PLAIN, 11));
+        ramHint.setBounds(248, 69, 170, 18);
+        startCard.add(ramHint);
+
+        boolean customRes = "true".equalsIgnoreCase(props.getProperty("customResolution", "false"));
+        resolutionToggle = new ToggleButton("Özel çözünürlük");
+        resolutionToggle.setSelected(customRes);
+        resolutionToggle.setForeground(Color.WHITE);
+        resolutionToggle.setFont(uiFont(Font.PLAIN, 14));
+        resolutionToggle.setBounds(24, 124, 198, 42);
+        startCard.add(resolutionToggle);
+
+        widthField = new DarkTextField(props.getProperty("width", "1280"));
+        widthField.setBounds(238, 124, 72, 42);
+        startCard.add(widthField);
+
+        JLabel times = new JLabel("×");
+        times.setForeground(TEXT_DIM);
+        times.setFont(uiFont(Font.BOLD, 16));
+        times.setHorizontalAlignment(JLabel.CENTER);
+        times.setBounds(312, 127, 16, 30);
+        startCard.add(times);
+
+        heightField = new DarkTextField(props.getProperty("height", "720"));
+        heightField.setBounds(330, 124, 72, 42);
+        startCard.add(heightField);
+
+        Runnable updateResFields = () -> {
+            boolean enabled = resolutionToggle.isSelected();
+            widthField.setEnabled(enabled);
+            heightField.setEnabled(enabled);
+        };
+        resolutionToggle.addActionListener(e -> updateResFields.run());
+        updateResFields.run();
+
+        fabricToggle = new ToggleButton("Fabric ile başlat");
+        fabricToggle.setSelected(fabricEnabled);
+        fabricToggle.setForeground(Color.WHITE);
+        fabricToggle.setFont(uiFont(Font.PLAIN, 14));
+        fabricToggle.setBounds(24, 194, 260, 42);
+        fabricToggle.setToolTipText("Fabric Loader ile başlatır; modlar aktif profilin mods klasöründen yüklenir");
+        fabricToggle.addActionListener(e -> {
+            if (suppressFabricEvent) {
+                return;
+            }
+            fabricEnabled = fabricToggle.isSelected();
+            Profile p = activeProfile();
+            if (p != null) {
+                p.fabric = fabricEnabled;
+                saveProfiles();
+            }
+            saveProps();
+            updateModsInfo();
+            refreshPlayTab();
+            syncSpecialServerToProfiles();
+            updateSpecialServerStateLabel();
+        });
+        startCard.add(fabricToggle);
+
+        JLabel fabricHint = new JLabel("Modlar aktif profilin mods klasöründen yüklenir.");
+        fabricHint.setForeground(new Color(150, 160, 176));
+        fabricHint.setFont(uiFont(Font.PLAIN, 11));
+        fabricHint.setBounds(24, 250, 400, 18);
+        startCard.add(fabricHint);
+
+        JLabel settingsNote = new JLabel("<html>Bellek ve çözünürlük değişiklikleri hemen kaydedilir.<br>Fabric ayarı profil başına kaydedilir.</html>");
+        settingsNote.setForeground(new Color(150, 160, 176));
+        settingsNote.setFont(uiFont(Font.PLAIN, 11));
+        settingsNote.setBounds(24, 330, 410, 46);
+        startCard.add(settingsNote);
+        settingsPanel.add(startCard);
+
+        CardPanel updateCard = new CardPanel(16);
+        updateCard.setBounds(476, 0, 368, 416);
+
+        JLabel updateHeader = new JLabel("GÜNCELLEME");
+        updateHeader.setForeground(TEXT_DIM);
+        updateHeader.setFont(uiFont(Font.BOLD, 12));
+        updateHeader.setBounds(24, 18, 260, 18);
+        updateCard.add(updateHeader);
+
+        JLabel versionText = new JLabel("Launcher sürümü");
+        versionText.setForeground(TEXT_DIM);
+        versionText.setFont(uiFont(Font.PLAIN, 14));
+        versionText.setBounds(24, 64, 200, 20);
+        updateCard.add(versionText);
+
+        JLabel versionValue = new JLabel(LAUNCHER_VERSION);
+        versionValue.setForeground(Color.WHITE);
+        versionValue.setFont(uiFont(Font.BOLD, 16));
+        versionValue.setBounds(24, 88, 200, 22);
+        updateCard.add(versionValue);
+
+        updateStatusLabel = new JLabel("Güncelleme kontrol ediliyor...");
+        updateStatusLabel.setForeground(TEXT_DIM);
+        updateStatusLabel.setFont(uiFont(Font.PLAIN, 12));
+        updateStatusLabel.setBounds(24, 130, 320, 46);
+        updateCard.add(updateStatusLabel);
+
+        updateCheckButton = new FlatButton("Güncellemeyi Kontrol Et", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        updateCheckButton.setFont(uiFont(Font.BOLD, 13));
+        updateCheckButton.setBounds(24, 194, 320, 44);
+        updateCheckButton.setToolTipText("GitHub'daki en son launcher sürümünü kontrol et");
+        updateCheckButton.addActionListener(e -> checkForUpdates(true));
+        updateCard.add(updateCheckButton);
+
+        updateNowButton = new FlatButton("Güncelle ve Yeniden Başlat", new Color(72, 172, 92), new Color(88, 196, 110), new Color(54, 138, 72), Color.WHITE, 8);
+        updateNowButton.setFont(uiFont(Font.BOLD, 14));
+        updateNowButton.setBounds(24, 250, 320, 48);
+        updateNowButton.setToolTipText("Yeni sürümü indir, launcher'ı güncelle ve yeniden başlat");
+        updateNowButton.setEnabled(false);
+        updateNowButton.addActionListener(e -> installUpdate());
+        updateCard.add(updateNowButton);
+
+        JLabel updateNote = new JLabel("<html>Launcher her açılışta GitHub'daki sürümü kontrol eder.<br>Yeni sürüm varsa buradan tek tıkla güncellenir.</html>");
+        updateNote.setForeground(new Color(150, 160, 176));
+        updateNote.setFont(uiFont(Font.PLAIN, 11));
+        updateNote.setBounds(24, 326, 320, 54);
+        updateCard.add(updateNote);
+        settingsPanel.add(updateCard);
+        contentPanel.add(settingsPanel, "settings");
+
         // Alt durum cubugu
         statusLabel = new JLabel("Hazır • Ayarlar otomatik kaydedilir");
         statusLabel.setForeground(TEXT_DIM);
@@ -1682,7 +1924,10 @@ public class JudycraftLauncher {
         scanMods();
         showTab("play");
 
-        Image icon = loadImageFile(root.resolve("assets-26.1").resolve("icons").resolve("icon_128x128.png"));
+        Image icon = loadResourceImage("/icon.png");
+        if (icon == null) {
+            icon = loadImageFile(root.resolve("assets-26.1").resolve("icons").resolve("icon_128x128.png"));
+        }
         if (icon != null) {
             frame.setIconImage(icon);
         }
@@ -1701,6 +1946,179 @@ public class JudycraftLauncher {
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
         launcherPanel.startAnimation();
+        checkForUpdates(false);
+    }
+
+    private static int compareVersions(String a, String b) {
+        String[] pa = a.trim().split("[^0-9]+");
+        String[] pb = b.trim().split("[^0-9]+");
+        int n = Math.max(pa.length, pb.length);
+        for (int i = 0; i < n; i++) {
+            int va = 0;
+            int vb = 0;
+            try {
+                va = i < pa.length && !pa[i].isEmpty() ? Integer.parseInt(pa[i]) : 0;
+            } catch (NumberFormatException ignored) {
+            }
+            try {
+                vb = i < pb.length && !pb[i].isEmpty() ? Integer.parseInt(pb[i]) : 0;
+            } catch (NumberFormatException ignored) {
+            }
+            if (va != vb) {
+                return Integer.compare(va, vb);
+            }
+        }
+        return 0;
+    }
+
+    private static void setUpdateStatus(String text) {
+        SwingUtilities.invokeLater(() -> {
+            if (updateStatusLabel != null) {
+                updateStatusLabel.setText(text);
+            }
+        });
+    }
+
+    private static void checkForUpdates(boolean manual) {
+        if (updateChecking) {
+            return;
+        }
+        updateChecking = true;
+        if (manual) {
+            setUpdateStatus("Kontrol ediliyor...");
+            setStatus("Güncelleme kontrol ediliyor...");
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                HttpURLConnection connection = openConnection(UPDATE_INFO_URL, 4000, 5000);
+                int code = connection.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    throw new IOException("HTTP " + code);
+                }
+                String body;
+                try (InputStream in = connection.getInputStream()) {
+                    body = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                }
+                Properties info = new Properties();
+                info.load(new StringReader(body));
+                String remote = info.getProperty("version", "").trim();
+                String jarUrl = info.getProperty("jar", "").trim();
+                if (remote.isEmpty() || jarUrl.isEmpty()) {
+                    throw new IOException("Sürüm bilgisi eksik");
+                }
+                boolean newer = compareVersions(remote, LAUNCHER_VERSION) > 0;
+                SwingUtilities.invokeLater(() -> {
+                    updateChecking = false;
+                    updateAvailable = newer;
+                    updateVersion = remote;
+                    updateJarUrl = jarUrl;
+                    if (newer) {
+                        if (updateStatusLabel != null) {
+                            updateStatusLabel.setText("Yeni sürüm hazır: " + remote + " (şu an: " + LAUNCHER_VERSION + ")");
+                        }
+                        if (updateNowButton != null) {
+                            updateNowButton.setEnabled(true);
+                        }
+                        setStatus("Yeni launcher sürümü bulundu: " + remote + " — Ayarlar sekmesinden güncelle");
+                    } else {
+                        if (updateStatusLabel != null) {
+                            updateStatusLabel.setText("Launcher güncel (sürüm " + LAUNCHER_VERSION + ")");
+                        }
+                        if (updateNowButton != null) {
+                            updateNowButton.setEnabled(false);
+                        }
+                        if (manual) {
+                            setStatus("Launcher güncel: " + LAUNCHER_VERSION);
+                        }
+                    }
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> {
+                    updateChecking = false;
+                    if (updateStatusLabel != null && (manual || updateStatusLabel.getText().startsWith("Güncelleme kontrol"))) {
+                        updateStatusLabel.setText(manual ? "Güncelleme kontrol edilemedi." : "<html>Güncelleme kontrol edilemedi.<br>Çevrimdışı olabilirsin.</html>");
+                    }
+                    if (manual) {
+                        setStatus("Güncelleme kontrol edilemedi");
+                    }
+                });
+            }
+        }, "judycraft-update-check");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static void installUpdate() {
+        if (!updateAvailable || updateJarUrl.isEmpty()) {
+            return;
+        }
+        if (updateNowButton != null) {
+            updateNowButton.setEnabled(false);
+        }
+        if (updateCheckButton != null) {
+            updateCheckButton.setEnabled(false);
+        }
+        setUpdateStatus("Güncelleme indiriliyor...");
+        Thread thread = new Thread(() -> {
+            try {
+                Path launcherDir = root.resolve("launcher");
+                Files.createDirectories(launcherDir);
+                Path newJar = launcherDir.resolve("JudycraftLauncher.jar.new");
+                Path tmpJar = launcherDir.resolve("JudycraftLauncher.tmp");
+                Files.deleteIfExists(tmpJar);
+                downloadFile(updateJarUrl, tmpJar);
+                if (tmpJar.toFile().length() < 10000) {
+                    throw new IOException("İndirilen dosya geçersiz");
+                }
+                Files.move(tmpJar, newJar, StandardCopyOption.REPLACE_EXISTING);
+                Path bat = launcherDir.resolve("update.bat");
+                long pid = ProcessHandle.current().pid();
+                String script = "@echo off\r\n"
+                    + "cd /d \"" + root + "\"\r\n"
+                    + ":wait\r\n"
+                    + "tasklist /FI \"PID eq " + pid + "\" 2>NUL | find \"" + pid + "\" >NUL\r\n"
+                    + "if not errorlevel 1 (\r\n"
+                    + "  timeout /t 1 /nobreak >NUL\r\n"
+                    + "  goto wait\r\n"
+                    + ")\r\n"
+                    + "move /y \"launcher\\JudycraftLauncher.jar.new\" \"launcher\\JudycraftLauncher.jar\" >NUL\r\n"
+                    + "start \"\" \"Judycraft.bat\"\r\n"
+                    + "del \"%~f0\"\r\n";
+                Files.writeString(bat, script, StandardCharsets.US_ASCII);
+                SwingUtilities.invokeLater(() -> {
+                    if (updateStatusLabel != null) {
+                        updateStatusLabel.setText("Güncelleme hazır. Launcher yeniden başlatılıyor...");
+                    }
+                    try {
+                        new ProcessBuilder("cmd.exe", "/c", "start", "\"\"", bat.toAbsolutePath().toString())
+                            .directory(root.toFile())
+                            .start();
+                    } catch (IOException ex) {
+                        setUpdateStatus("Güncelleme başlatılamadı: " + ex.getMessage());
+                        if (updateNowButton != null) {
+                            updateNowButton.setEnabled(true);
+                        }
+                        if (updateCheckButton != null) {
+                            updateCheckButton.setEnabled(true);
+                        }
+                        return;
+                    }
+                    System.exit(0);
+                });
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> {
+                    setUpdateStatus("Güncelleme indirilemedi: " + ex.getMessage());
+                    if (updateNowButton != null) {
+                        updateNowButton.setEnabled(true);
+                    }
+                    if (updateCheckButton != null) {
+                        updateCheckButton.setEnabled(true);
+                    }
+                });
+            }
+        }, "judycraft-update-install");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static void showTab(String id) {
@@ -1723,6 +2141,9 @@ public class JudycraftLauncher {
         }
         if (navServers != null) {
             navServers.setActive(id.equals("servers"));
+        }
+        if (navSettings != null) {
+            navSettings.setActive(id.equals("settings"));
         }
         if (id.equals("play")) {
             refreshPlayTab();
@@ -1775,6 +2196,19 @@ public class JudycraftLauncher {
         }
         if (editorNameLabel != null) {
             editorNameLabel.setText(currentUsername);
+        }
+        if (playRamSummary != null) {
+            playRamSummary.setText("Bellek: " + ramLabel());
+        }
+        if (playResSummary != null) {
+            boolean custom = resolutionToggle != null && resolutionToggle.isSelected();
+            String w = widthField != null ? widthField.getText().trim() : props.getProperty("width", "1280");
+            String h = heightField != null ? heightField.getText().trim() : props.getProperty("height", "720");
+            playResSummary.setText(custom ? "Çözünürlük: " + w + " × " + h : "Çözünürlük: 1280 × 720");
+        }
+        if (playFabricSummary != null) {
+            playFabricSummary.setText("Fabric: " + (fabricEnabled ? "Açık" : "Kapalı"));
+            playFabricSummary.setForeground(fabricEnabled ? Color.WHITE : ERROR);
         }
     }
 
@@ -3922,6 +4356,7 @@ public class JudycraftLauncher {
             setOpaque(false);
             setBorder(BorderFactory.createEmptyBorder());
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addActionListener(e -> playClickSound());
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseEntered(MouseEvent e) {
@@ -3989,6 +4424,7 @@ public class JudycraftLauncher {
             setFocusPainted(false);
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addActionListener(e -> playClickSound());
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseEntered(MouseEvent e) {
@@ -4010,28 +4446,32 @@ public class JudycraftLauncher {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth();
             int h = getHeight();
-            Color fill;
-            if (!isEnabled()) {
-                fill = new Color(52, 57, 66, 220);
-            } else if (getModel().isPressed()) {
-                fill = pressed;
-            } else if (hovered) {
-                fill = hover;
+            boolean pressedState = getModel().isPressed();
+            if (buttonNormal != null) {
+                BufferedImage tex = !isEnabled() ? buttonDisabled : ((hovered || pressedState) && buttonHighlighted != null ? buttonHighlighted : buttonNormal);
+                int dy = pressedState ? 1 : 0;
+                drawNineSlice(g2, tex, 0, dy, w, h, 3, 2);
+                g2.setFont(getFont());
+                drawCenteredText(g2, getText(), w, h, dy, isEnabled() ? Color.WHITE : new Color(160, 160, 160), true);
             } else {
-                fill = normal;
+                Color fill;
+                if (!isEnabled()) {
+                    fill = new Color(52, 57, 66, 220);
+                } else if (pressedState) {
+                    fill = pressed;
+                } else if (hovered) {
+                    fill = hover;
+                } else {
+                    fill = normal;
+                }
+                g2.setColor(fill);
+                g2.fillRoundRect(0, 0, w, h, radius, radius);
+                g2.setColor(new Color(255, 255, 255, 36));
+                g2.setStroke(new BasicStroke(1f));
+                g2.drawRoundRect(0, 0, w - 1, h - 1, radius, radius);
+                g2.setFont(getFont());
+                drawCenteredText(g2, getText(), w, h, 0, isEnabled() ? getForeground() : new Color(150, 154, 162), false);
             }
-            g2.setColor(fill);
-            g2.fillRoundRect(0, 0, w, h, radius, radius);
-            g2.setColor(new Color(255, 255, 255, 36));
-            g2.setStroke(new BasicStroke(1f));
-            g2.drawRoundRect(0, 0, w - 1, h - 1, radius, radius);
-            g2.setFont(getFont());
-            FontMetrics fm = g2.getFontMetrics();
-            String text = getText();
-            int tx = (w - fm.stringWidth(text)) / 2;
-            int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
-            g2.setColor(isEnabled() ? getForeground() : new Color(150, 154, 162));
-            g2.drawString(text, tx, ty);
             g2.dispose();
         }
     }
@@ -4046,6 +4486,7 @@ public class JudycraftLauncher {
             setFocusPainted(false);
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addActionListener(e -> playClickSound());
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseEntered(MouseEvent e) {
@@ -4067,6 +4508,38 @@ public class JudycraftLauncher {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth();
             int h = getHeight();
+            if (buttonNormal != null) {
+                BufferedImage tex = !isEnabled() ? buttonDisabled : (hovered && buttonHighlighted != null ? buttonHighlighted : buttonNormal);
+                drawNineSlice(g2, tex, 0, 0, w, h, 3, 2);
+                BufferedImage box = null;
+                if (isSelected()) {
+                    box = hovered ? checkboxSelectedHighlighted : checkboxSelected;
+                } else {
+                    box = hovered ? checkboxHighlighted : checkboxNormal;
+                }
+                if (box != null) {
+                    int size = Math.min(22, Math.max(16, h - 14));
+                    int bx = 10;
+                    int by = (h - size) / 2;
+                    Object oldInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                    g2.drawImage(box, bx, by, size, size, null);
+                    if (oldInterp != null) {
+                        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterp);
+                    }
+                }
+                g2.setFont(getFont());
+                FontMetrics fm = g2.getFontMetrics();
+                String text = getText();
+                int tx = 40;
+                int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
+                g2.setColor(new Color(0, 0, 0, 150));
+                g2.drawString(text, tx + 1, ty + 1);
+                g2.setColor(isEnabled() ? Color.WHITE : new Color(160, 160, 160));
+                g2.drawString(text, tx, ty);
+                g2.dispose();
+                return;
+            }
             g2.setColor(isSelected() ? new Color(36, 58, 44, 235) : (hovered ? new Color(47, 53, 66, 240) : new Color(34, 38, 48, 225)));
             g2.fillRoundRect(0, 0, w, h, 8, 8);
             g2.setColor(isSelected() ? new Color(88, 190, 108, 150) : new Color(255, 255, 255, 28));
