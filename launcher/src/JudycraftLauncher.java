@@ -12,12 +12,14 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -45,6 +47,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -58,6 +63,7 @@ import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -88,7 +94,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.1.0";
+    private static final String LAUNCHER_VERSION = "1.2.0";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -3811,19 +3817,116 @@ public class JudycraftLauncher {
         }
     }
 
+    private static final Map<String, BufferedImage> MOD_ICON_CACHE = new ConcurrentHashMap<>();
+    private static final Set<String> MOD_ICON_FAILED = ConcurrentHashMap.newKeySet();
+    private static final ExecutorService MOD_ICON_POOL = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "Judycraft-ModIcons");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final String[][] MOD_CATEGORIES = {
+        {"Tümü", ""},
+        {"Performans", "optimization"},
+        {"Yardımcı", "utility"},
+        {"Görsel", "decoration"},
+        {"Dünya", "worldgen"},
+        {"Yaratıklar", "mobs"},
+        {"Büyü", "magic"},
+        {"Teknoloji", "technology"}
+    };
+    private static final String[] MOD_SORT_KEYS = {"relevance", "downloads", "newest", "updated"};
+    private static final String[] MOD_SORT_LABELS = {"İlgi", "İndirme", "Yeni", "Güncel"};
+    private static final Color[] MOD_TILE_COLORS = {
+        new Color(56, 96, 74), new Color(58, 84, 122), new Color(98, 70, 118),
+        new Color(118, 84, 56), new Color(54, 100, 104), new Color(108, 62, 70)
+    };
+
+    private static BufferedImage fetchImage(String url) throws IOException {
+        HttpURLConnection connection = openConnection(url, 6000, 8000);
+        connection.setRequestProperty("Accept", "image/*");
+        int code = connection.getResponseCode();
+        if (code < 200 || code >= 300) {
+            throw new IOException("HTTP " + code);
+        }
+        try (InputStream in = connection.getInputStream()) {
+            return ImageIO.read(in);
+        }
+    }
+
     private static class SearchHit {
         final String projectId;
         final String title;
         final String description;
         final String author;
         final long downloads;
+        final String iconUrl;
 
-        SearchHit(String projectId, String title, String description, String author, long downloads) {
+        SearchHit(String projectId, String title, String description, String author, long downloads, String iconUrl) {
             this.projectId = projectId;
             this.title = title;
             this.description = description;
             this.author = author;
             this.downloads = downloads;
+            this.iconUrl = iconUrl == null ? "" : iconUrl;
+        }
+    }
+
+    private static class FilterChip extends JComponent {
+        private final String text;
+        private final Runnable onClick;
+        private boolean selected;
+        private boolean hovered;
+
+        FilterChip(String text, Runnable onClick) {
+            this.text = text;
+            this.onClick = onClick;
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setFont(uiFont(Font.BOLD, 11));
+            FontMetrics fm = getFontMetrics(getFont());
+            setPreferredSize(new Dimension(fm.stringWidth(text) + 24, 28));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hovered = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hovered = false;
+                    repaint();
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    playClickSound();
+                    onClick.run();
+                }
+            });
+        }
+
+        void setSelected(boolean value) {
+            if (selected != value) {
+                selected = value;
+                repaint();
+            }
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            g2.setColor(selected ? new Color(40, 74, 52, 245) : (hovered ? new Color(47, 53, 66, 240) : new Color(26, 31, 42, 235)));
+            g2.fillRoundRect(0, 0, w, h, 14, 14);
+            g2.setColor(selected ? new Color(104, 204, 124, 200) : new Color(255, 255, 255, 30));
+            g2.setStroke(new BasicStroke(1f));
+            g2.drawRoundRect(0, 0, w - 1, h - 1, 14, 14);
+            g2.setFont(getFont());
+            drawCenteredText(g2, text, w, h, 0, selected ? Color.WHITE : new Color(196, 204, 218), false);
+            g2.dispose();
         }
     }
 
@@ -3847,20 +3950,25 @@ public class JudycraftLauncher {
         private final JLabel dialogStatus;
         private final JLabel progressLabel;
         private final ResultsPanel resultsPanel;
+        private final JScrollPane scrollPane;
         private final FlatButton searchButton;
         private final FlatButton downloadButton;
         private final FlatButton fabricApiButton;
+        private final FlatButton sortButton;
+        private final List<FilterChip> categoryChips = new ArrayList<>();
         private List<SearchHit> hits = new ArrayList<>();
         private int selectedIndex = -1;
         private boolean busy = false;
-        private String emptyText = "Mod adını yazıp Ara'ya bas.";
+        private String activeCategory = "";
+        private int sortIndex = 0;
+        private String emptyText = "Mod adını yazıp Ara'ya bas veya boş bırakıp popüler modlara bak.";
 
         ModBrowserDialog(JFrame owner) {
             super(owner, "Mod Ara — Modrinth", true);
             setDefaultCloseOperation(DISPOSE_ON_CLOSE);
             DialogBg panel = new DialogBg();
             panel.setLayout(null);
-            panel.setPreferredSize(new Dimension(640, 530));
+            panel.setPreferredSize(new Dimension(640, 536));
 
             JLabel title = new JLabel("MODRİNTH MOD TARAYICISI");
             title.setForeground(Color.WHITE);
@@ -3887,45 +3995,85 @@ public class JudycraftLauncher {
             searchButton.addActionListener(e -> doSearch());
             panel.add(searchButton);
 
-            dialogStatus = new JLabel("Bir mod adı yaz (ör. sodium, lithium, iris)");
+            dialogStatus = new JLabel("Bir mod adı yaz (ör. sodium, lithium, iris) ya da boş bırakıp popüler modlara bak");
             dialogStatus.setForeground(TEXT_DIM);
             dialogStatus.setFont(uiFont(Font.PLAIN, 11));
-            dialogStatus.setBounds(24, 114, 592, 16);
+            dialogStatus.setBounds(24, 114, 424, 16);
             panel.add(dialogStatus);
 
+            sortButton = new FlatButton("", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+            sortButton.setFont(uiFont(Font.BOLD, 11));
+            sortButton.setBounds(456, 108, 160, 26);
+            sortButton.setToolTipText("Sıralama: İlgi → İndirme → Yeni → Güncel");
+            sortButton.addActionListener(e -> {
+                sortIndex = (sortIndex + 1) % MOD_SORT_KEYS.length;
+                updateSortButton();
+                doSearch();
+            });
+            panel.add(sortButton);
+            updateSortButton();
+
+            for (String[] category : MOD_CATEGORIES) {
+                FilterChip chip = new FilterChip(category[0], () -> {
+                    if (busy) {
+                        return;
+                    }
+                    activeCategory = category[1];
+                    updateChipSelection();
+                    doSearch();
+                });
+                categoryChips.add(chip);
+                panel.add(chip);
+            }
+            int chipsTotal = 0;
+            for (FilterChip chip : categoryChips) {
+                chipsTotal += chip.getPreferredSize().width;
+            }
+            int chipGap = 6;
+            if (chipsTotal + chipGap * (categoryChips.size() - 1) > 592) {
+                chipGap = Math.max(2, (592 - chipsTotal) / Math.max(1, categoryChips.size() - 1));
+            }
+            int chipX = 24;
+            for (FilterChip chip : categoryChips) {
+                Dimension d = chip.getPreferredSize();
+                chip.setBounds(chipX, 136, d.width, 28);
+                chipX += d.width + chipGap;
+            }
+            updateChipSelection();
+
             resultsPanel = new ResultsPanel();
-            JScrollPane scroll = new JScrollPane(resultsPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-            scroll.setBounds(24, 138, 592, 268);
-            scroll.setOpaque(false);
-            scroll.setBorder(BorderFactory.createEmptyBorder());
-            scroll.getViewport().setOpaque(false);
-            scroll.getViewport().setBackground(new Color(0, 0, 0, 0));
-            scroll.getVerticalScrollBar().setUnitIncrement(58);
-            scroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
-            panel.add(scroll);
+            scrollPane = new JScrollPane(resultsPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            scrollPane.setBounds(24, 172, 592, 268);
+            scrollPane.setOpaque(false);
+            scrollPane.setBorder(BorderFactory.createEmptyBorder());
+            scrollPane.getViewport().setOpaque(false);
+            scrollPane.getViewport().setBackground(new Color(0, 0, 0, 0));
+            scrollPane.getVerticalScrollBar().setUnitIncrement(64);
+            scrollPane.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+            panel.add(scrollPane);
 
             progressLabel = new JLabel(" ");
             progressLabel.setForeground(new Color(160, 200, 172));
             progressLabel.setFont(uiFont(Font.PLAIN, 11));
-            progressLabel.setBounds(24, 416, 592, 18);
+            progressLabel.setBounds(24, 446, 592, 18);
             panel.add(progressLabel);
 
             downloadButton = new FlatButton("Seçili Modu İndir", new Color(72, 172, 92), new Color(88, 196, 110), new Color(54, 138, 72), Color.WHITE, 10);
             downloadButton.setFont(uiFont(Font.BOLD, 13));
-            downloadButton.setBounds(24, 464, 186, 42);
+            downloadButton.setBounds(24, 474, 186, 42);
             downloadButton.addActionListener(e -> downloadSelected());
             panel.add(downloadButton);
 
             fabricApiButton = new FlatButton("Fabric API Kur", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 10);
             fabricApiButton.setFont(uiFont(Font.BOLD, 13));
-            fabricApiButton.setBounds(220, 464, 150, 42);
+            fabricApiButton.setBounds(220, 474, 150, 42);
             fabricApiButton.setToolTipText("Fabric API'yi indirir (çoğu mod için gerekli)");
             fabricApiButton.addActionListener(e -> installFabricApi());
             panel.add(fabricApiButton);
 
             FlatButton closeButton = new FlatButton("Kapat", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 10);
             closeButton.setFont(uiFont(Font.BOLD, 13));
-            closeButton.setBounds(456, 464, 160, 42);
+            closeButton.setBounds(456, 474, 160, 42);
             closeButton.addActionListener(e -> dispose());
             panel.add(closeButton);
 
@@ -3937,10 +4085,21 @@ public class JudycraftLauncher {
             SwingUtilities.invokeLater(searchField::requestFocusInWindow);
         }
 
+        private void updateSortButton() {
+            sortButton.setText("Sırala: " + MOD_SORT_LABELS[sortIndex]);
+        }
+
+        private void updateChipSelection() {
+            for (int i = 0; i < categoryChips.size() && i < MOD_CATEGORIES.length; i++) {
+                categoryChips.get(i).setSelected(MOD_CATEGORIES[i][1].equals(activeCategory));
+            }
+        }
+
         private void updateButtons() {
             downloadButton.setEnabled(!busy && selectedIndex >= 0 && selectedIndex < hits.size());
             fabricApiButton.setEnabled(!busy);
             searchButton.setEnabled(!busy);
+            sortButton.setEnabled(!busy);
         }
 
         private void setBusy(boolean value) {
@@ -3952,19 +4111,22 @@ public class JudycraftLauncher {
             if (busy) {
                 return;
             }
-            String query = searchField.getText().trim();
-            if (query.isEmpty()) {
-                dialogStatus.setText("Bir mod adı yaz (ör. sodium, lithium, iris)");
-                return;
-            }
+            final String query = searchField.getText().trim();
+            final String category = activeCategory;
+            final String sortKey = MOD_SORT_KEYS[sortIndex];
             setBusy(true);
             dialogStatus.setText("Aranıyor...");
             progressLabel.setText(" ");
             new Thread(() -> {
                 try {
                     String q = URLEncoder.encode(query, StandardCharsets.UTF_8).replace("+", "%20");
-                    String facets = "%5B%5B%22versions%3A26.1%22%5D%2C%5B%22project_type%3Amod%22%5D%2C%5B%22categories%3Afabric%22%5D%5D";
-                    String json = httpGet(MODRINTH_API + "/search?query=" + q + "&facets=" + facets + "&limit=20&index=relevance");
+                    StringBuilder facetText = new StringBuilder("[[\"versions:26.1\"],[\"project_type:mod\"],[\"categories:fabric\"]");
+                    if (!category.isEmpty()) {
+                        facetText.append(",[\"categories:").append(category).append("\"]");
+                    }
+                    facetText.append("]");
+                    String facets = URLEncoder.encode(facetText.toString(), StandardCharsets.UTF_8).replace("+", "%20");
+                    String json = httpGet(MODRINTH_API + "/search?query=" + q + "&facets=" + facets + "&limit=20&index=" + sortKey);
                     Map<String, Object> root = asMap(MiniJson.parse(json));
                     List<SearchHit> found = new ArrayList<>();
                     long totalHits = 0;
@@ -3984,7 +4146,8 @@ public class JudycraftLauncher {
                                 str(hit, "title", "?"),
                                 str(hit, "description", "").replace('\n', ' '),
                                 str(hit, "author", ""),
-                                num(hit, "downloads")
+                                num(hit, "downloads"),
+                                str(hit, "icon_url", "")
                             ));
                         }
                     }
@@ -3992,9 +4155,11 @@ public class JudycraftLauncher {
                     SwingUtilities.invokeLater(() -> {
                         hits = found;
                         selectedIndex = found.isEmpty() ? -1 : 0;
-                        emptyText = found.isEmpty() ? "Sonuç bulunamadı. Farklı bir ad dene." : "";
+                        emptyText = found.isEmpty() ? "Sonuç bulunamadı. Farklı bir ad veya kategori dene." : "";
                         resultsPanel.updateHits(hits);
-                        dialogStatus.setText(total + " sonuç • " + found.size() + " gösteriliyor");
+                        scrollPane.getViewport().setViewPosition(new Point(0, 0));
+                        String prefix = query.isEmpty() ? "Popüler modlar" : total + " sonuç";
+                        dialogStatus.setText(prefix + " • " + found.size() + " gösteriliyor");
                         setBusy(false);
                     });
                 } catch (Throwable ex) {
@@ -4070,7 +4235,8 @@ public class JudycraftLauncher {
         }
 
         private class ResultsPanel extends JPanel {
-            private static final int ROW_HEIGHT = 58;
+            private static final int ROW_HEIGHT = 64;
+            private static final int THUMB = 44;
 
             ResultsPanel() {
                 setOpaque(false);
@@ -4095,6 +4261,31 @@ public class JudycraftLauncher {
                 setPreferredSize(new Dimension(560, Math.max(120, newHits.size() * ROW_HEIGHT)));
                 revalidate();
                 repaint();
+                for (SearchHit hit : newHits) {
+                    final String url = hit.iconUrl;
+                    if (url.isEmpty() || MOD_ICON_CACHE.containsKey(url) || MOD_ICON_FAILED.contains(url)) {
+                        continue;
+                    }
+                    final String fetchUrl = url.endsWith(".webp")
+                        ? "https://wsrv.nl/?url=" + URLEncoder.encode(url, StandardCharsets.UTF_8).replace("+", "%20") + "&output=png&w=96&h=96"
+                        : url;
+                    MOD_ICON_POOL.execute(() -> {
+                        try {
+                            BufferedImage img = fetchImage(fetchUrl);
+                            if (img != null && img.getWidth() > 0 && img.getHeight() > 0) {
+                                if (MOD_ICON_CACHE.size() > 300) {
+                                    MOD_ICON_CACHE.clear();
+                                }
+                                MOD_ICON_CACHE.put(url, img);
+                                SwingUtilities.invokeLater(this::repaint);
+                            } else {
+                                MOD_ICON_FAILED.add(url);
+                            }
+                        } catch (Throwable ex) {
+                            MOD_ICON_FAILED.add(url);
+                        }
+                    });
+                }
             }
 
             @Override
@@ -4120,25 +4311,54 @@ public class JudycraftLauncher {
                     g2.setColor(selected ? new Color(88, 190, 108, 170) : new Color(255, 255, 255, 18));
                     g2.drawRoundRect(2, y + 2, w - 5, ROW_HEIGHT - 5, 10, 10);
 
+                    int tx = 14;
+                    int ty = y + (ROW_HEIGHT - THUMB) / 2;
+                    BufferedImage icon = hit.iconUrl.isEmpty() ? null : MOD_ICON_CACHE.get(hit.iconUrl);
+                    if (icon != null) {
+                        Shape iconClip = g2.getClip();
+                        g2.setClip(new RoundRectangle2D.Float(tx, ty, THUMB, THUMB, 12, 12));
+                        Object oldInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
+                        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                        double scale = Math.max(THUMB / (double) icon.getWidth(), THUMB / (double) icon.getHeight());
+                        int dw = (int) Math.ceil(icon.getWidth() * scale);
+                        int dh = (int) Math.ceil(icon.getHeight() * scale);
+                        g2.drawImage(icon, tx + (THUMB - dw) / 2, ty + (THUMB - dh) / 2, dw, dh, null);
+                        if (oldInterp != null) {
+                            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, oldInterp);
+                        }
+                        g2.setClip(iconClip);
+                        g2.setColor(new Color(255, 255, 255, 34));
+                        g2.setStroke(new BasicStroke(1f));
+                        g2.drawRoundRect(tx, ty, THUMB - 1, THUMB - 1, 12, 12);
+                    } else {
+                        g2.setColor(MOD_TILE_COLORS[Math.floorMod(hit.projectId.hashCode(), MOD_TILE_COLORS.length)]);
+                        g2.fillRoundRect(tx, ty, THUMB, THUMB, 12, 12);
+                        g2.setFont(uiFont(Font.BOLD, 18));
+                        FontMetrics fmLetter = g2.getFontMetrics();
+                        String letter = hit.title.isEmpty() ? "?" : hit.title.substring(0, 1).toUpperCase(Locale.ROOT);
+                        g2.setColor(new Color(240, 244, 250));
+                        g2.drawString(letter, tx + (THUMB - fmLetter.stringWidth(letter)) / 2, ty + (THUMB - fmLetter.getHeight()) / 2 + fmLetter.getAscent());
+                    }
+
+                    int textX = 70;
                     g2.setFont(uiFont(Font.PLAIN, 10));
                     FontMetrics fmMeta = g2.getFontMetrics();
                     String meta = (hit.author.isEmpty() ? "" : hit.author + " • ") + formatDownloads(hit.downloads) + " indirme";
                     int metaX = w - 14 - fmMeta.stringWidth(meta);
                     g2.setColor(selected ? new Color(174, 220, 184) : new Color(150, 160, 176));
-                    g2.drawString(meta, metaX, y + 20);
+                    g2.drawString(meta, metaX, y + 25);
 
                     g2.setFont(uiFont(Font.BOLD, 13));
-                    FontMetrics fmTitle = g2.getFontMetrics();
                     g2.setColor(Color.WHITE);
                     Shape oldClip = g2.getClip();
-                    g2.clipRect(14, y, Math.max(0, metaX - 24), ROW_HEIGHT);
-                    g2.drawString(hit.title, 14, y + 21);
+                    g2.clipRect(textX, y, Math.max(0, metaX - 12 - textX), ROW_HEIGHT);
+                    g2.drawString(hit.title, textX, y + 26);
                     g2.setClip(oldClip);
 
                     g2.setFont(uiFont(Font.PLAIN, 11));
                     g2.setColor(selected ? new Color(208, 224, 214) : new Color(166, 175, 190));
-                    g2.clipRect(14, y, w - 28, ROW_HEIGHT);
-                    g2.drawString(hit.description, 14, y + 41);
+                    g2.clipRect(textX, y, w - textX - 14, ROW_HEIGHT);
+                    g2.drawString(hit.description, textX, y + 47);
                     g2.setClip(oldClip);
                 }
                 g2.dispose();
