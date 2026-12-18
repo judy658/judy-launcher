@@ -94,7 +94,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.2.0";
+    private static final String LAUNCHER_VERSION = "1.2.1";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -4292,6 +4292,7 @@ public class JudycraftLauncher {
             protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
                 Graphics2D g2 = (Graphics2D) g.create();
+                g2.clip(getVisibleRect());
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 int w = getWidth();
@@ -4316,7 +4317,7 @@ public class JudycraftLauncher {
                     BufferedImage icon = hit.iconUrl.isEmpty() ? null : MOD_ICON_CACHE.get(hit.iconUrl);
                     if (icon != null) {
                         Shape iconClip = g2.getClip();
-                        g2.setClip(new RoundRectangle2D.Float(tx, ty, THUMB, THUMB, 12, 12));
+                        g2.clip(new RoundRectangle2D.Float(tx, ty, THUMB, THUMB, 12, 12));
                         Object oldInterp = g2.getRenderingHint(RenderingHints.KEY_INTERPOLATION);
                         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
                         double scale = Math.max(THUMB / (double) icon.getWidth(), THUMB / (double) icon.getHeight());
