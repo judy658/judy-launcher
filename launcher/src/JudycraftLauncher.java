@@ -1,0 +1,4124 @@
+import java.awt.AlphaComposite;
+import java.awt.BasicStroke;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Desktop;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.GradientPaint;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
+import java.awt.Image;
+import java.awt.RenderingHints;
+import java.awt.Shape;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Enumeration;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+import javax.imageio.ImageIO;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JFileChooser;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import javax.swing.WindowConstants;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.swing.text.AbstractDocument;
+import javax.swing.text.AttributeSet;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.DocumentFilter;
+
+public class JudycraftLauncher {
+    private static final Color ACCENT = new Color(88, 190, 108);
+    private static final Color ERROR = new Color(240, 104, 104);
+    private static final Color TEXT_DIM = new Color(178, 186, 200);
+    private static final int[] RAM_OPTIONS = {2048, 3072, 4096, 6144, 8192, 12288, 16384};
+    private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
+    private static final String MODRINTH_API = "https://api.modrinth.com/v2";
+    private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
+
+    private static Path root;
+    private static Path runDir;
+    private static Path librariesDir;
+    private static Path assetsDir;
+    private static Path logFile;
+    private static Path propsFile;
+    private static Path profilesFile;
+    private static final Properties props = new Properties();
+    private static final Properties profileProps = new Properties();
+    private static final LinkedHashMap<String, Profile> profiles = new LinkedHashMap<>();
+    private static final List<String> profileOrder = new ArrayList<>();
+    private static String activeProfileId = "default";
+    private static boolean suppressFabricEvent = false;
+    private static int ramMb = 4096;
+    private static String currentUsername = "Player";
+    private static boolean slimModel = false;
+    private static BufferedImage currentSkin;
+    private static boolean gameRunning = false;
+    private static boolean fabricEnabled = true;
+    private static List<ModEntry> modEntries = new ArrayList<>();
+
+    private static JFrame frame;
+    private static LauncherPanel launcherPanel;
+    private static FlatButton ramButton;
+    private static ToggleButton resolutionToggle;
+    private static DarkTextField widthField;
+    private static DarkTextField heightField;
+    private static FlatButton launchButton;
+    private static DarkTextField nameField;
+    private static JLabel nameHint;
+    private static JLabel skinStatusLabel;
+    private static JLabel summaryNameLabel;
+    private static JLabel summarySkinLabel;
+    private static HeadPanel summaryHead;
+    private static FlatButton modelButton;
+    private static PlayerPreviewPanel previewPanel;
+    private static ToggleButton fabricToggle;
+    private static JLabel modsInfoLabel;
+    private static ModListPanel modListPanel;
+    private static FlatButton profileButton;
+    private static JLabel statusLabel;
+    private static CardLayout contentLayout;
+    private static JPanel contentPanel;
+    private static NavTab navPlay;
+    private static NavTab navProfile;
+    private static NavTab navMods;
+    private static NavTab navProfiles;
+    private static String activeTab = "play";
+    private static JLabel playProfileNameLabel;
+    private static JLabel playProfileMetaLabel;
+    private static JLabel playPlayerNameLabel;
+    private static JLabel playPlayerSkinLabel;
+    private static PlayerPreviewPanel playPreviewPanel;
+    private static JLabel editorNameLabel;
+    private static ProfileListPanel profileListPanel;
+    private static final String SPECIAL_SERVER_ID = "judycraft";
+    private static final String DEFAULT_SERVER_NAME = "judycraft";
+    private static final String DEFAULT_SERVER_ADDRESS = "localhost:25565";
+    private static String specialServerName = DEFAULT_SERVER_NAME;
+    private static String specialServerAddress = DEFAULT_SERVER_ADDRESS;
+    private static boolean specialServerResourcePack = true;
+    private static String specialServerInfoSource = "yerel dosya";
+    private static String serverInfoUrl = "";
+    private static boolean specialServerVisible = true;
+    private static boolean specialServerModded = false;
+    private static final LinkedHashMap<String, String> specialServerMods = new LinkedHashMap<>();
+    private static JLabel serverNameLabel;
+    private static JLabel serverAddressLabel;
+    private static JLabel serverBadgeLabel;
+    private static NavTab navServers;
+    private static ToggleButton specialServerToggle;
+    private static JLabel specialServerStateLabel;
+    private static JLabel specialServerRequirementLabel;
+
+    public static void main(String[] args) throws Exception {
+        root = findRoot();
+        runDir = root.resolve("run");
+        librariesDir = root.resolve("libraries");
+        assetsDir = root.resolve("assets");
+        propsFile = root.resolve("launcher.properties");
+        logFile = runDir.resolve("logs").resolve("launcher-game.log");
+        loadProps();
+        loadProfiles();
+        loadSpecialServerInfo();
+        syncSpecialServerToProfiles();
+        fabricEnabled = activeProfile().fabric;
+        currentUsername = readUsername();
+        slimModel = "SLIM".equalsIgnoreCase(readModel());
+        if (args.length > 0 && args[0].equals("--launch-now")) {
+            Process process = startGame();
+            System.out.println("Game process started, log: " + logFile);
+            System.exit(process.waitFor());
+        }
+        SwingUtilities.invokeLater(JudycraftLauncher::buildUi);
+    }
+
+    private static Path findRoot() {
+        try {
+            URI location = JudycraftLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI();
+            Path path = Paths.get(location).toAbsolutePath();
+            if (Files.isRegularFile(path)) {
+                path = path.getParent();
+            }
+            if (path.getFileName() != null && path.getFileName().toString().equals("launcher")) {
+                return path.getParent();
+            }
+            return path;
+        } catch (Exception e) {
+            return Paths.get("").toAbsolutePath();
+        }
+    }
+
+    private static Font uiFont(int style, int size) {
+        String[] preferred = {"Segoe UI", "Arial"};
+        List<String> available = Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+        for (String name : preferred) {
+            if (available.contains(name)) {
+                return new Font(name, style, size);
+            }
+        }
+        return new Font(Font.SANS_SERIF, style, size);
+    }
+
+    private static Font displayFont(int style, int size) {
+        String[] preferred = {"Bahnschrift", "Segoe UI Black", "Segoe UI", "Arial"};
+        List<String> available = Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+        for (String name : preferred) {
+            if (available.contains(name)) {
+                return new Font(name, style, size);
+            }
+        }
+        return new Font(Font.SANS_SERIF, style, size);
+    }
+
+    private static void loadProps() {
+        try {
+            if (Files.isRegularFile(propsFile)) {
+                try (java.io.Reader reader = Files.newBufferedReader(propsFile, StandardCharsets.UTF_8)) {
+                    props.load(reader);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        int ram;
+        try {
+            ram = Integer.parseInt(props.getProperty("ramMb", "4096").trim());
+        } catch (NumberFormatException e) {
+            ram = 4096;
+        }
+        ramMb = nearestRamOption(Math.max(1024, Math.min(32768, ram)));
+        fabricEnabled = !"false".equalsIgnoreCase(props.getProperty("fabricEnabled", "true"));
+        specialServerVisible = !"false".equalsIgnoreCase(props.getProperty("specialServerVisible", "true"));
+        serverInfoUrl = props.getProperty("serverInfoUrl", "").trim();
+    }
+
+    private static class Profile {
+        final String id;
+        String name;
+        final String dir;
+        boolean fabric;
+
+        Profile(String id, String name, String dir, boolean fabric) {
+            this.id = id;
+            this.name = name;
+            this.dir = dir;
+            this.fabric = fabric;
+        }
+    }
+
+    private static void loadProfiles() {
+        profilesFile = root.resolve("profiles.properties");
+        profiles.clear();
+        profileOrder.clear();
+        profileProps.clear();
+        try {
+            if (Files.isRegularFile(profilesFile)) {
+                try (java.io.Reader reader = Files.newBufferedReader(profilesFile, StandardCharsets.UTF_8)) {
+                    profileProps.load(reader);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        String order = profileProps.getProperty("order", "");
+        for (String raw : order.split(",")) {
+            String id = raw.trim();
+            if (id.isEmpty() || profiles.containsKey(id)) {
+                continue;
+            }
+            String name = profileProps.getProperty("profile." + id + ".name", id);
+            String dir = profileProps.getProperty("profile." + id + ".dir", "profiles/" + id);
+            boolean fabric = !"false".equalsIgnoreCase(profileProps.getProperty("profile." + id + ".fabric", "true"));
+            profiles.put(id, new Profile(id, name, dir, fabric));
+            profileOrder.add(id);
+        }
+        if (!profiles.containsKey("default")) {
+            boolean legacyFabric = !"false".equalsIgnoreCase(props.getProperty("fabricEnabled", "true"));
+            profiles.put("default", new Profile("default", "Ana Profil", "run", legacyFabric));
+            profileOrder.add(0, "default");
+        }
+        for (String id : profiles.keySet()) {
+            if (!profileOrder.contains(id)) {
+                profileOrder.add(id);
+            }
+        }
+        String active = profileProps.getProperty("active", "default");
+        activeProfileId = profiles.containsKey(active) ? active : profileOrder.get(0);
+    }
+
+    private static void saveProfiles() {
+        if (profilesFile == null) {
+            profilesFile = root.resolve("profiles.properties");
+        }
+        Properties out = new Properties();
+        out.setProperty("order", String.join(",", profileOrder));
+        out.setProperty("active", activeProfileId);
+        for (Profile p : profiles.values()) {
+            out.setProperty("profile." + p.id + ".name", p.name);
+            out.setProperty("profile." + p.id + ".dir", p.dir);
+            out.setProperty("profile." + p.id + ".fabric", String.valueOf(p.fabric));
+        }
+        try (java.io.Writer writer = Files.newBufferedWriter(profilesFile, StandardCharsets.UTF_8)) {
+            out.store(writer, "Judycraft Profiller");
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static Profile activeProfile() {
+        Profile p = profiles.get(activeProfileId);
+        if (p == null && !profiles.isEmpty()) {
+            p = profiles.values().iterator().next();
+            activeProfileId = p.id;
+        }
+        return p;
+    }
+
+    private static Path activeGameDir() {
+        Profile p = activeProfile();
+        return (p == null ? runDir : root.resolve(p.dir.replace('/', File.separatorChar))).toAbsolutePath().normalize();
+    }
+
+    private static Path activeModsDir() {
+        return activeGameDir().resolve("mods");
+    }
+
+    private static String nextProfileId() {
+        long base = System.currentTimeMillis();
+        String id = "p" + base;
+        int n = 2;
+        while (profiles.containsKey(id)) {
+            id = "p" + base + "-" + n;
+            n++;
+        }
+        return id;
+    }
+
+    private static boolean profileNameExists(String name) {
+        for (Profile p : profiles.values()) {
+            if (p.name.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String uniqueProfileName(String base) {
+        String name = base == null ? "" : base.trim();
+        if (name.isEmpty()) {
+            name = "Yeni Profil";
+        }
+        if (name.length() > 40) {
+            name = name.substring(0, 40).trim();
+        }
+        String candidate = name;
+        int n = 2;
+        while (profileNameExists(candidate)) {
+            candidate = name + " (" + n + ")";
+            n++;
+        }
+        return candidate;
+    }
+
+    private static Path serverInfoCacheFile() {
+        return root.resolve("server").resolve("judycraft-server-info.properties");
+    }
+
+    private static Properties readPropertiesQuietly(Path file) {
+        Properties p = new Properties();
+        try {
+            if (file != null && Files.isRegularFile(file)) {
+                try (java.io.Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                    p.load(reader);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return p;
+    }
+
+    private static String cleanServerValue(String value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String v = value.trim();
+        if (v.isEmpty() || v.indexOf('\t') >= 0 || v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0) {
+            return fallback;
+        }
+        return v;
+    }
+
+    private static void applySpecialServerInfo(Properties req, String source) {
+        specialServerMods.clear();
+        specialServerName = cleanServerValue(req.getProperty("name"), DEFAULT_SERVER_NAME);
+        specialServerAddress = cleanServerValue(req.getProperty("address"), DEFAULT_SERVER_ADDRESS);
+        specialServerResourcePack = !"false".equalsIgnoreCase(req.getProperty("resourcepack", "true").trim());
+        specialServerModded = !"false".equalsIgnoreCase(req.getProperty("modded", "false").trim());
+        specialServerInfoSource = source;
+        for (String raw : req.getProperty("mods", "").split(",")) {
+            String token = raw.trim();
+            if (token.isEmpty() || token.startsWith("#")) {
+                continue;
+            }
+            String[] parts = token.split(":", 2);
+            String projectId = parts[0].trim();
+            String modId = parts.length > 1 ? parts[1].trim() : "";
+            if (!projectId.isEmpty() && projectId.matches("[A-Za-z0-9_.-]+")) {
+                specialServerMods.putIfAbsent(projectId, modId);
+            }
+        }
+    }
+
+    private static void loadSpecialServerInfo() {
+        Path legacy = root.resolve("server").resolve("judycraft-requirements.properties");
+        Path cache = serverInfoCacheFile();
+        if (Files.isRegularFile(cache)) {
+            applySpecialServerInfo(readPropertiesQuietly(cache), "önbellek");
+        } else {
+            applySpecialServerInfo(readPropertiesQuietly(legacy), "yerel dosya");
+        }
+        if (serverInfoUrl.isEmpty() || serverInfoUrl.contains("KULLANICI")) {
+            return;
+        }
+        try {
+            HttpURLConnection connection = openConnection(serverInfoUrl, 3500, 3500);
+            connection.setRequestProperty("Accept", "text/plain, */*");
+            int code = connection.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            String text;
+            try (InputStream in = connection.getInputStream()) {
+                text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            Properties remote = new Properties();
+            try (java.io.StringReader reader = new java.io.StringReader(text)) {
+                remote.load(reader);
+            }
+            if (cleanServerValue(remote.getProperty("address"), "").isEmpty()) {
+                throw new IOException("adres eksik");
+            }
+            applySpecialServerInfo(remote, "GitHub");
+            try {
+                Files.createDirectories(cache.getParent());
+                try (java.io.Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {
+                    remote.store(writer, "Judycraft uzak sunucu bilgisi onbellegi");
+                }
+            } catch (IOException ignored) {
+            }
+        } catch (Exception ignored) {
+            // Uzak dosyaya ulasilamazsa onbellek veya yerel dosya kullanilir.
+        }
+    }
+
+    private static String specialServerRequirementText() {
+        String modPart = specialServerModded
+            ? "Modlu sunucu: Fabric ile başlatılır. Gereken modlar (" + specialServerMods.size() + ") eksikse otomatik indirilir."
+            : "Normal sunucu: Fabric ve ek mod gerekmez.";
+        String packPart = specialServerResourcePack ? "Kaynak paketi: her zaman açık." : "Kaynak paketi: oyun sorar.";
+        return modPart + " " + packPart + " Bilgi kaynağı: " + specialServerInfoSource + ".";
+    }
+
+    private static String specialServerText(boolean include) {
+        return include ? specialServerName + "\t" + specialServerAddress + "\t" + (specialServerResourcePack ? "true" : "false") + "\n" : "";
+    }
+
+    private static void syncSpecialServerToDir(Path dir, boolean include) {
+        if (dir == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("judycraft-servers.txt"), specialServerText(include), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void syncSpecialServerToProfiles() {
+        for (String id : profileOrder) {
+            Profile p = profiles.get(id);
+            if (p != null) {
+                boolean include = specialServerVisible && (!specialServerModded || p.fabric);
+                syncSpecialServerToDir(root.resolve(p.dir).toAbsolutePath().normalize(), include);
+            }
+        }
+        boolean runFabric = fabricEnabled;
+        Profile def = profiles.get("default");
+        if (def != null) {
+            runFabric = def.fabric;
+        }
+        syncSpecialServerToDir(runDir, specialServerVisible && (!specialServerModded || runFabric));
+    }
+
+    private static void updateSpecialServerLabels() {
+        if (serverNameLabel != null) {
+            serverNameLabel.setText(specialServerName);
+        }
+        if (serverAddressLabel != null) {
+            serverAddressLabel.setText(specialServerAddress);
+        }
+        if (serverBadgeLabel != null) {
+            serverBadgeLabel.setText(specialServerResourcePack ? "KAYNAK PAKETİ: HER ZAMAN AÇIK" : "KAYNAK PAKETİ: OYUN SORAR");
+        }
+    }
+
+    private static void updateSpecialServerStateLabel() {
+        if (specialServerStateLabel != null) {
+            if (!specialServerVisible) {
+                specialServerStateLabel.setText("Şu an: Gizli");
+                specialServerStateLabel.setForeground(TEXT_DIM);
+            } else {
+                Profile p = activeProfile();
+                boolean fab = p != null ? p.fabric : fabricEnabled;
+                if (specialServerModded && !fab) {
+                    specialServerStateLabel.setText("Fabric kapalı: görünmez");
+                    specialServerStateLabel.setForeground(ERROR);
+                } else {
+                    specialServerStateLabel.setText("Şu an: Görünür" + (specialServerModded ? " (Fabric)" : ""));
+                    specialServerStateLabel.setForeground(ACCENT);
+                }
+            }
+        }
+        if (specialServerRequirementLabel != null) {
+            specialServerRequirementLabel.setText(specialServerRequirementText());
+        }
+    }
+
+    private static void setSpecialServerVisible(boolean visible) {
+        specialServerVisible = visible;
+        if (visible && specialServerModded) {
+            Profile p = activeProfile();
+            if (p != null && !p.fabric) {
+                fabricEnabled = true;
+                p.fabric = true;
+                saveProfiles();
+                suppressFabricEvent = true;
+                if (fabricToggle != null) {
+                    fabricToggle.setSelected(true);
+                }
+                suppressFabricEvent = false;
+                updateModsInfo();
+                refreshPlayTab();
+            }
+        }
+        saveProps();
+        syncSpecialServerToProfiles();
+        updateSpecialServerStateLabel();
+        if (statusLabel != null) {
+            statusLabel.setText(visible
+                ? specialServerName + " oyun içi sunucu listesinde gösteriliyor"
+                : specialServerName + " oyun içi sunucu listesinde gizlendi");
+        }
+    }
+
+    private static void prepareSpecialServerForLaunch() {
+        if (!specialServerVisible || !specialServerModded) {
+            syncSpecialServerToProfiles();
+            updateSpecialServerStateLabel();
+            return;
+        }
+        Profile p = activeProfile();
+        if (p != null && !p.fabric) {
+            fabricEnabled = true;
+            p.fabric = true;
+            saveProfiles();
+            suppressFabricEvent = true;
+            if (fabricToggle != null) {
+                fabricToggle.setSelected(true);
+            }
+            suppressFabricEvent = false;
+            updateModsInfo();
+            refreshPlayTab();
+        }
+        saveProps();
+        syncSpecialServerToProfiles();
+        updateSpecialServerStateLabel();
+    }
+
+    private static int downloadSpecialServerRequirements(Consumer<String> progress) throws IOException {
+        if (specialServerMods.isEmpty()) {
+            return 0;
+        }
+        progress.accept("Sunucu gereksinimleri kontrol ediliyor...");
+        Set<String> enabledModIds = installedModIds();
+        Map<String, Path> projectFiles = null;
+        Map<String, Path> allProjectFiles = null;
+        Set<String> projects = null;
+        int installed = 0;
+        for (Map.Entry<String, String> req : specialServerMods.entrySet()) {
+            String projectId = req.getKey();
+            String modId = req.getValue();
+            if (!modId.isEmpty() && enabledModIds.contains(modId)) {
+                continue;
+            }
+            if (projectFiles == null) {
+                projectFiles = installedProjectFiles();
+                allProjectFiles = installedProjectFiles(true);
+                projects = new HashSet<>(projectFiles.keySet());
+            }
+            if (projects.contains(projectId)) {
+                continue;
+            }
+            Path disabled = allProjectFiles.get(projectId);
+            if (disabled != null) {
+                String fileName = disabled.getFileName().toString();
+                if (fileName.toLowerCase(Locale.ROOT).endsWith(".disabled")) {
+                    String enabledName = fileName.substring(0, fileName.length() - ".disabled".length());
+                    Path enabled = disabled.resolveSibling(enabledName);
+                    Files.move(disabled, enabled, StandardCopyOption.REPLACE_EXISTING);
+                    projectFiles.put(projectId, enabled);
+                    projects.add(projectId);
+                    if (!modId.isEmpty()) {
+                        enabledModIds.add(modId);
+                    }
+                    progress.accept("Gereken mod etkinleştirildi: " + enabledName);
+                    continue;
+                }
+            }
+            installed += installProject(projectId, projects, projectFiles, 0, progress);
+            if (!modId.isEmpty()) {
+                enabledModIds.add(modId);
+            }
+        }
+        Set<String> finalIds = installedModIds();
+        for (Map.Entry<String, String> req : specialServerMods.entrySet()) {
+            String modId = req.getValue();
+            if (!modId.isEmpty() && !finalIds.contains(modId)) {
+                throw new IOException("Gereken mod kurulamadı: " + modId);
+            }
+        }
+        return installed;
+    }
+
+    private static void switchProfile(String id) {
+        Profile p = profiles.get(id);
+        if (p == null) {
+            return;
+        }
+        activeProfileId = id;
+        fabricEnabled = p.fabric;
+        saveProfiles();
+        if (profileButton != null) {
+            profileButton.setText(p.name + " ▼");
+        }
+        if (fabricToggle != null) {
+            suppressFabricEvent = true;
+            fabricToggle.setSelected(p.fabric);
+            suppressFabricEvent = false;
+        }
+        scanMods();
+        if (statusLabel != null) {
+            statusLabel.setText("Profil: " + p.name + (p.fabric ? " (Fabric)" : " (Vanilla)"));
+        }
+    }
+
+    private static void showProfileMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        menu.setBackground(new Color(22, 26, 34));
+        menu.setBorder(BorderFactory.createLineBorder(new Color(70, 78, 92)));
+        for (String id : profileOrder) {
+            Profile p = profiles.get(id);
+            if (p == null) {
+                continue;
+            }
+            JMenuItem item = new JMenuItem((id.equals(activeProfileId) ? "•  " : "    ") + p.name + "   [" + (p.fabric ? "Fabric" : "Vanilla") + "]");
+            item.setFont(uiFont(Font.PLAIN, 12));
+            item.setBackground(new Color(22, 26, 34));
+            item.setForeground(Color.WHITE);
+            item.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+            item.addActionListener(e -> switchProfile(id));
+            menu.add(item);
+        }
+        menu.show(profileButton, 0, profileButton.getHeight());
+    }
+
+    private static void createBlankProfile() {
+        String input = JOptionPane.showInputDialog(frame, "Yeni profil adı:", "Yeni Profil", JOptionPane.QUESTION_MESSAGE);
+        if (input == null || input.trim().isEmpty()) {
+            return;
+        }
+        String name = uniqueProfileName(input);
+        String id = nextProfileId();
+        Profile profile = new Profile(id, name, "profiles/" + id, true);
+        try {
+            Path dir = root.resolve(profile.dir);
+            Files.createDirectories(dir.resolve("mods"));
+            Path defaultOptions = runDir.resolve("options.txt");
+            if (Files.isRegularFile(defaultOptions)) {
+                Files.copy(defaultOptions, dir.resolve("options.txt"), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(frame, "Profil oluşturulamadı: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        profiles.put(id, profile);
+        profileOrder.add(id);
+        switchProfile(id);
+    }
+
+    private static void deleteActiveProfile() {
+        Profile p = activeProfile();
+        if (p == null) {
+            return;
+        }
+        if ("default".equals(p.id)) {
+            JOptionPane.showMessageDialog(frame, "Ana Profil silinemez.", "Profiller", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int answer = JOptionPane.showConfirmDialog(
+            frame,
+            "\"" + p.name + "\" profili ve içindeki dünyalar/modlar silinecek.\nEmin misin?",
+            "Profili Sil",
+            JOptionPane.YES_NO_OPTION,
+            JOptionPane.WARNING_MESSAGE
+        );
+        if (answer != JOptionPane.YES_OPTION) {
+            return;
+        }
+        profiles.remove(p.id);
+        profileOrder.remove(p.id);
+        Path dir = root.resolve(p.dir.replace('/', File.separatorChar)).toAbsolutePath().normalize();
+        Path profilesRoot = root.resolve("profiles").toAbsolutePath().normalize();
+        if (dir.startsWith(profilesRoot) && !dir.equals(profilesRoot)) {
+            try {
+                deleteDirectory(dir);
+            } catch (IOException ignored) {
+            }
+        }
+        switchProfile("default");
+    }
+
+    private static void deleteDirectory(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (Stream<Path> stream = Files.walk(dir)) {
+            stream.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                }
+            });
+        }
+    }
+
+    private static void chooseModpack() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Modpack seç (.mrpack)");
+        chooser.setFileFilter(new FileNameExtensionFilter("Modrinth modpack (*.mrpack)", "mrpack"));
+        String lastDir = props.getProperty("modpackDir", "");
+        if (!lastDir.isEmpty()) {
+            File dir = new File(lastDir);
+            if (dir.isDirectory()) {
+                chooser.setCurrentDirectory(dir);
+            }
+        }
+        if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION && chooser.getSelectedFile() != null) {
+            File selected = chooser.getSelectedFile();
+            props.setProperty("modpackDir", selected.getParent());
+            saveProps();
+            installModpack(selected.toPath());
+        }
+    }
+
+    private static void installModpack(Path mrpack) {
+        JDialog dialog = new JDialog(frame, "Modpack kuruluyor", true);
+        DialogBg panel = new DialogBg();
+        panel.setLayout(null);
+        panel.setPreferredSize(new Dimension(560, 150));
+
+        JLabel title = new JLabel("MODPACK KURULUYOR");
+        title.setForeground(Color.WHITE);
+        title.setFont(displayFont(Font.BOLD, 16));
+        title.setBounds(24, 20, 500, 24);
+        panel.add(title);
+
+        JLabel detail = new JLabel("Hazırlanıyor...");
+        detail.setForeground(TEXT_DIM);
+        detail.setFont(uiFont(Font.PLAIN, 12));
+        detail.setBounds(24, 56, 512, 40);
+        panel.add(detail);
+
+        JLabel note = new JLabel("İndirme bitene kadar bu pencereyi kapatma.");
+        note.setForeground(new Color(150, 160, 176));
+        note.setFont(uiFont(Font.PLAIN, 11));
+        note.setBounds(24, 108, 500, 16);
+        panel.add(note);
+
+        dialog.setContentPane(panel);
+        dialog.pack();
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(frame);
+
+        String[] created = new String[1];
+        Throwable[] failure = new Throwable[1];
+        Thread thread = new Thread(() -> {
+            try {
+                created[0] = doInstallModpack(mrpack, message -> SwingUtilities.invokeLater(() -> detail.setText(message)));
+            } catch (Throwable ex) {
+                failure[0] = ex;
+            }
+            SwingUtilities.invokeLater(() -> {
+                dialog.dispose();
+                if (failure[0] != null) {
+                    statusLabel.setText("Modpack kurulamadı");
+                    JOptionPane.showMessageDialog(frame, "Modpack kurulamadı: " + failure[0].getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+                } else if (created[0] != null) {
+                    switchProfile(created[0]);
+                    Profile p = profiles.get(created[0]);
+                    statusLabel.setText("Modpack kuruldu: " + (p != null ? p.name : ""));
+                    JOptionPane.showMessageDialog(frame, "Modpack kuruldu: " + (p != null ? p.name : "") + "\nProfil hazır ve seçildi.", "Modpack", JOptionPane.INFORMATION_MESSAGE);
+                }
+            });
+        }, "Judycraft-Modpack");
+        thread.setDaemon(true);
+        thread.start();
+        dialog.setVisible(true);
+    }
+
+    private static String doInstallModpack(Path mrpack, Consumer<String> progress) throws IOException {
+        progress.accept("Modpack okunuyor...");
+        try (ZipFile zip = new ZipFile(mrpack.toFile())) {
+            ZipEntry indexEntry = zip.getEntry("modrinth.index.json");
+            if (indexEntry == null) {
+                throw new IOException("Geçersiz modpack: modrinth.index.json bulunamadı");
+            }
+            String indexJson;
+            try (InputStream in = zip.getInputStream(indexEntry)) {
+                indexJson = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            Map<String, Object> index = asMap(MiniJson.parse(indexJson));
+            if (index == null) {
+                throw new IOException("Geçersiz modpack dosyası");
+            }
+            String packName = str(index, "name", "").trim();
+            if (packName.isEmpty()) {
+                String fileName = mrpack.getFileName().toString();
+                packName = fileName.toLowerCase().endsWith(".mrpack") ? fileName.substring(0, fileName.length() - 7) : fileName;
+            }
+            Map<String, Object> deps = asMap(index.get("dependencies"));
+            if (deps != null) {
+                for (String unsupported : new String[]{"neoforge", "forge", "quilt-loader"}) {
+                    if (deps.containsKey(unsupported)) {
+                        throw new IOException("Sadece Fabric modpackleri destekleniyor (bulunan: " + unsupported + ")");
+                    }
+                }
+                String mc = str(deps, "minecraft", "");
+                if (!mc.isEmpty() && !mc.startsWith("26.1")) {
+                    throw new IOException("Bu modpack Minecraft " + mc + " için. Launcher 26.1 kullanıyor.");
+                }
+            }
+
+            String id = nextProfileId();
+            Profile profile = new Profile(id, uniqueProfileName(packName), "profiles/" + id, true);
+            Path gameDir = root.resolve(profile.dir).normalize();
+            profiles.put(id, profile);
+            profileOrder.add(id);
+            boolean ok = false;
+            try {
+                Files.createDirectories(gameDir.resolve("mods"));
+                progress.accept("Dosyalar çıkarılıyor...");
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    String name = entry.getName();
+                    String rel = null;
+                    if (name.startsWith("overrides/")) {
+                        rel = name.substring("overrides/".length());
+                    } else if (name.startsWith("client-overrides/")) {
+                        rel = name.substring("client-overrides/".length());
+                    }
+                    if (rel == null || rel.isEmpty()) {
+                        continue;
+                    }
+                    Path target = gameDir.resolve(rel).normalize();
+                    if (!target.startsWith(gameDir) || target.equals(gameDir)) {
+                        continue;
+                    }
+                    if (target.getParent() != null) {
+                        Files.createDirectories(target.getParent());
+                    }
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+
+                List<Object> files = asList(index.get("files"));
+                int total = 0;
+                for (Object fo : files) {
+                    Map<String, Object> f = asMap(fo);
+                    if (f == null) {
+                        continue;
+                    }
+                    Map<String, Object> env = asMap(f.get("env"));
+                    if (env != null && "unsupported".equals(str(env, "client", ""))) {
+                        continue;
+                    }
+                    if (!str(f, "path", "").isEmpty()) {
+                        total++;
+                    }
+                }
+                int done = 0;
+                for (Object fo : files) {
+                    Map<String, Object> f = asMap(fo);
+                    if (f == null) {
+                        continue;
+                    }
+                    Map<String, Object> env = asMap(f.get("env"));
+                    if (env != null && "unsupported".equals(str(env, "client", ""))) {
+                        continue;
+                    }
+                    String rel = str(f, "path", "");
+                    if (rel.isEmpty()) {
+                        continue;
+                    }
+                    Path target = gameDir.resolve(rel).normalize();
+                    if (!target.startsWith(gameDir) || target.equals(gameDir)) {
+                        continue;
+                    }
+                    done++;
+                    if (Files.isRegularFile(target)) {
+                        continue;
+                    }
+                    List<Object> downloads = asList(f.get("downloads"));
+                    if (downloads.isEmpty()) {
+                        continue;
+                    }
+                    Map<String, Object> hashes = asMap(f.get("hashes"));
+                    String expectedSha = hashes != null ? str(hashes, "sha1", "") : "";
+                    String fileName = target.getFileName() != null ? target.getFileName().toString() : rel;
+                    progress.accept("İndiriliyor (" + done + "/" + total + "): " + fileName);
+                    Throwable last = null;
+                    boolean downloaded = false;
+                    for (Object urlObj : downloads) {
+                        String url = String.valueOf(urlObj);
+                        Path part = target.resolveSibling(fileName + ".part");
+                        try {
+                            if (target.getParent() != null) {
+                                Files.createDirectories(target.getParent());
+                            }
+                            downloadFile(url, part);
+                            if (!expectedSha.isEmpty() && !sha1(part).equalsIgnoreCase(expectedSha)) {
+                                throw new IOException("Dosya doğrulanamadı");
+                            }
+                            Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+                            downloaded = true;
+                            break;
+                        } catch (Throwable ex) {
+                            last = ex;
+                            try {
+                                Files.deleteIfExists(part);
+                            } catch (IOException ignored) {
+                            }
+                        }
+                    }
+                    if (!downloaded) {
+                        throw new IOException("İndirilemedi: " + rel + (last != null ? " (" + last.getMessage() + ")" : ""));
+                    }
+                }
+                ok = true;
+            } finally {
+                if (!ok) {
+                    profiles.remove(id);
+                    profileOrder.remove(id);
+                    try {
+                        deleteDirectory(gameDir);
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+            return id;
+        }
+    }
+
+    private static int nearestRamOption(int value) {
+        int best = RAM_OPTIONS[0];
+        for (int option : RAM_OPTIONS) {
+            if (Math.abs(option - value) < Math.abs(best - value)) {
+                best = option;
+            }
+        }
+        return best;
+    }
+
+    private static String ramLabel() {
+        return (ramMb / 1024) + " GB";
+    }
+
+    private static void cycleRam() {
+        int index = 0;
+        for (int i = 0; i < RAM_OPTIONS.length; i++) {
+            if (RAM_OPTIONS[i] == ramMb) {
+                index = i;
+                break;
+            }
+        }
+        ramMb = RAM_OPTIONS[(index + 1) % RAM_OPTIONS.length];
+        if (ramButton != null) {
+            ramButton.setText(ramLabel());
+        }
+    }
+
+    private static void saveProps() {
+        props.setProperty("ramMb", String.valueOf(ramMb));
+        props.setProperty("customResolution", String.valueOf(resolutionToggle != null && resolutionToggle.isSelected()));
+        props.setProperty("width", widthField != null ? widthField.getText().trim() : props.getProperty("width", "1280"));
+        props.setProperty("height", heightField != null ? heightField.getText().trim() : props.getProperty("height", "720"));
+        props.setProperty("fabricEnabled", String.valueOf(fabricEnabled));
+        props.setProperty("specialServerVisible", String.valueOf(specialServerVisible));
+        props.setProperty("serverInfoUrl", serverInfoUrl);
+        try {
+            try (java.io.Writer writer = Files.newBufferedWriter(propsFile, StandardCharsets.UTF_8)) {
+                props.store(writer, "Judycraft Launcher");
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static boolean isValidName(String name) {
+        return name != null && name.matches("[A-Za-z0-9_]{3,16}");
+    }
+
+    private static Path skinFile() {
+        return runDir.resolve("skins").resolve("local.png");
+    }
+
+    private static Path modelFile() {
+        return runDir.resolve("skin_model.txt");
+    }
+
+    private static Path usernameFile() {
+        return runDir.resolve("username.txt");
+    }
+
+    private static String readUsername() {
+        try {
+            Path nameFile = usernameFile();
+            if (Files.isRegularFile(nameFile)) {
+                String name = Files.readString(nameFile, StandardCharsets.UTF_8).trim();
+                if (isValidName(name)) {
+                    return name;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return "Player";
+    }
+
+    private static String readModel() {
+        try {
+            if (Files.isRegularFile(modelFile())) {
+                return Files.readString(modelFile(), StandardCharsets.UTF_8).trim();
+            }
+        } catch (IOException ignored) {
+        }
+        return "WIDE";
+    }
+
+    private static void writeModel() {
+        try {
+            Files.createDirectories(runDir);
+            Files.writeString(modelFile(), slimModel ? "SLIM" : "WIDE", StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static boolean writeUsername(String name) {
+        try {
+            Files.createDirectories(runDir);
+            Files.writeString(usernameFile(), name, StandardCharsets.UTF_8);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void buildUi() {
+        currentSkin = loadSkinImage();
+        frame = new JFrame("Judycraft 26.1 Launcher");
+        frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+        launcherPanel = new LauncherPanel();
+        launcherPanel.setPreferredSize(new Dimension(900, 600));
+        launcherPanel.setLayout(null);
+
+        // Ust sag: kullanici ozeti
+        CardPanel summaryCard = new CardPanel(12);
+        summaryCard.setBounds(700, 18, 172, 50);
+        summaryHead = new HeadPanel(currentSkin);
+        summaryHead.setBounds(8, 7, 36, 36);
+        summaryCard.add(summaryHead);
+
+        summaryNameLabel = new JLabel(currentUsername);
+        summaryNameLabel.setForeground(Color.WHITE);
+        summaryNameLabel.setFont(uiFont(Font.BOLD, 13));
+        summaryNameLabel.setBounds(50, 6, 114, 18);
+        summaryCard.add(summaryNameLabel);
+
+        summarySkinLabel = new JLabel();
+        summarySkinLabel.setFont(uiFont(Font.PLAIN, 10));
+        summarySkinLabel.setBounds(50, 25, 116, 14);
+        summaryCard.add(summarySkinLabel);
+        launcherPanel.add(summaryCard);
+
+        // Ust sekmeler
+        navPlay = new NavTab("Oyna");
+        navPlay.setBounds(32, 76, 74, 34);
+        navPlay.addActionListener(e -> showTab("play"));
+        launcherPanel.add(navPlay);
+
+        navProfile = new NavTab("Profil");
+        navProfile.setBounds(112, 76, 78, 34);
+        navProfile.addActionListener(e -> showTab("profile"));
+        launcherPanel.add(navProfile);
+
+        navMods = new NavTab("Modlar");
+        navMods.setBounds(196, 76, 82, 34);
+        navMods.addActionListener(e -> showTab("mods"));
+        launcherPanel.add(navMods);
+
+        navProfiles = new NavTab("Profiller");
+        navProfiles.setBounds(284, 76, 96, 34);
+        navProfiles.addActionListener(e -> showTab("profiles"));
+        launcherPanel.add(navProfiles);
+
+        navServers = new NavTab("Sunucular");
+        navServers.setBounds(386, 76, 94, 34);
+        navServers.addActionListener(e -> showTab("servers"));
+        launcherPanel.add(navServers);
+
+        contentPanel = new JPanel(new CardLayout());
+        contentLayout = (CardLayout) contentPanel.getLayout();
+        contentPanel.setOpaque(false);
+        contentPanel.setBounds(28, 126, 844, 416);
+        launcherPanel.add(contentPanel);
+
+        // ===== OYNA SEKMESI =====
+        JPanel playPanel = new JPanel(null);
+        playPanel.setOpaque(false);
+
+        CardPanel activeCard = new CardPanel(16);
+        activeCard.setBounds(0, 0, 392, 416);
+
+        JLabel activeHeader = new JLabel("AKTİF PROFİL");
+        activeHeader.setForeground(TEXT_DIM);
+        activeHeader.setFont(uiFont(Font.BOLD, 12));
+        activeHeader.setBounds(22, 18, 200, 18);
+        activeCard.add(activeHeader);
+
+        playProfileNameLabel = new JLabel();
+        playProfileNameLabel.setForeground(Color.WHITE);
+        playProfileNameLabel.setFont(displayFont(Font.BOLD, 23));
+        playProfileNameLabel.setBounds(22, 46, 348, 32);
+        activeCard.add(playProfileNameLabel);
+
+        playProfileMetaLabel = new JLabel();
+        playProfileMetaLabel.setForeground(TEXT_DIM);
+        playProfileMetaLabel.setFont(uiFont(Font.PLAIN, 12));
+        playProfileMetaLabel.setBounds(22, 84, 348, 18);
+        activeCard.add(playProfileMetaLabel);
+
+        playPreviewPanel = new PlayerPreviewPanel();
+        playPreviewPanel.setBounds(288, 128, 82, 196);
+        activeCard.add(playPreviewPanel);
+
+        playPlayerNameLabel = new JLabel();
+        playPlayerNameLabel.setForeground(Color.WHITE);
+        playPlayerNameLabel.setFont(uiFont(Font.BOLD, 18));
+        playPlayerNameLabel.setBounds(22, 132, 250, 24);
+        activeCard.add(playPlayerNameLabel);
+
+        JLabel playPlayerMode = new JLabel("Çevrimdışı profil");
+        playPlayerMode.setForeground(TEXT_DIM);
+        playPlayerMode.setFont(uiFont(Font.PLAIN, 11));
+        playPlayerMode.setBounds(22, 160, 250, 16);
+        activeCard.add(playPlayerMode);
+
+        playPlayerSkinLabel = new JLabel();
+        playPlayerSkinLabel.setForeground(TEXT_DIM);
+        playPlayerSkinLabel.setFont(uiFont(Font.PLAIN, 12));
+        playPlayerSkinLabel.setBounds(22, 180, 256, 18);
+        activeCard.add(playPlayerSkinLabel);
+
+        JLabel playNote = new JLabel("<html>Kullanıcı adı, skin ve model tüm profillerde ortaktır.</html>");
+        playNote.setForeground(new Color(158, 168, 184));
+        playNote.setFont(uiFont(Font.PLAIN, 11));
+        playNote.setBounds(22, 240, 250, 36);
+        activeCard.add(playNote);
+
+        FlatButton editProfileButton = new FlatButton("Profili Düzenle", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        editProfileButton.setFont(uiFont(Font.BOLD, 12));
+        editProfileButton.setBounds(22, 346, 164, 42);
+        editProfileButton.addActionListener(e -> showTab("profile"));
+        activeCard.add(editProfileButton);
+
+        FlatButton manageProfilesButton = new FlatButton("Profilleri Yönet", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        manageProfilesButton.setFont(uiFont(Font.BOLD, 12));
+        manageProfilesButton.setBounds(198, 346, 172, 42);
+        manageProfilesButton.addActionListener(e -> showTab("profiles"));
+        activeCard.add(manageProfilesButton);
+        playPanel.add(activeCard);
+
+        CardPanel controlsCard = new CardPanel(16);
+        controlsCard.setBounds(408, 0, 436, 416);
+
+        JLabel controlsHeader = new JLabel("BAŞLATMA AYARLARI");
+        controlsHeader.setForeground(TEXT_DIM);
+        controlsHeader.setFont(uiFont(Font.BOLD, 12));
+        controlsHeader.setBounds(24, 18, 260, 18);
+        controlsCard.add(controlsHeader);
+
+        JLabel ramText = new JLabel("Bellek");
+        ramText.setForeground(TEXT_DIM);
+        ramText.setFont(uiFont(Font.PLAIN, 13));
+        ramText.setBounds(24, 68, 80, 20);
+        controlsCard.add(ramText);
+
+        ramButton = new FlatButton(ramLabel(), new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 10);
+        ramButton.setFont(uiFont(Font.BOLD, 15));
+        ramButton.setBounds(112, 58, 116, 40);
+        ramButton.setToolTipText("Bellek miktarını değiştirmek için tıkla");
+        ramButton.addActionListener(e -> cycleRam());
+        controlsCard.add(ramButton);
+
+        JLabel ramHint = new JLabel("Tıkla ve değiştir");
+        ramHint.setForeground(new Color(150, 160, 176));
+        ramHint.setFont(uiFont(Font.PLAIN, 11));
+        ramHint.setBounds(242, 69, 160, 18);
+        controlsCard.add(ramHint);
+
+        boolean customRes = "true".equalsIgnoreCase(props.getProperty("customResolution", "false"));
+        resolutionToggle = new ToggleButton("Özel çözünürlük");
+        resolutionToggle.setSelected(customRes);
+        resolutionToggle.setForeground(Color.WHITE);
+        resolutionToggle.setFont(uiFont(Font.PLAIN, 13));
+        resolutionToggle.setBounds(24, 118, 176, 38);
+        controlsCard.add(resolutionToggle);
+
+        widthField = new DarkTextField(props.getProperty("width", "1280"));
+        widthField.setBounds(214, 118, 72, 38);
+        controlsCard.add(widthField);
+
+        JLabel times = new JLabel("×");
+        times.setForeground(TEXT_DIM);
+        times.setFont(uiFont(Font.BOLD, 16));
+        times.setHorizontalAlignment(JLabel.CENTER);
+        times.setBounds(288, 121, 16, 30);
+        controlsCard.add(times);
+
+        heightField = new DarkTextField(props.getProperty("height", "720"));
+        heightField.setBounds(306, 118, 72, 38);
+        controlsCard.add(heightField);
+
+        Runnable updateResFields = () -> {
+            boolean enabled = resolutionToggle.isSelected();
+            widthField.setEnabled(enabled);
+            heightField.setEnabled(enabled);
+        };
+        resolutionToggle.addActionListener(e -> updateResFields.run());
+        updateResFields.run();
+
+        JLabel launchNote = new JLabel("Fabric ve modlar profil başına kaydedilir.");
+        launchNote.setForeground(new Color(150, 160, 176));
+        launchNote.setFont(uiFont(Font.PLAIN, 11));
+        launchNote.setBounds(24, 198, 380, 18);
+        controlsCard.add(launchNote);
+
+        launchButton = new FlatButton("OYUNA BAŞLA", new Color(72, 172, 92), new Color(88, 196, 110), new Color(54, 138, 72), Color.WHITE, 14);
+        launchButton.setFont(displayFont(Font.BOLD, 23));
+        launchButton.setBounds(24, 286, 388, 88);
+        launchButton.addActionListener(e -> onLaunch());
+        controlsCard.add(launchButton);
+        playPanel.add(controlsCard);
+        contentPanel.add(playPanel, "play");
+
+        // ===== PROFIL SEKMESI =====
+        JPanel profilePanel = new JPanel(null);
+        profilePanel.setOpaque(false);
+
+        CardPanel previewCard = new CardPanel(16);
+        previewCard.setBounds(0, 0, 260, 416);
+
+        JLabel previewHeader = new JLabel("GÖRÜNÜM");
+        previewHeader.setForeground(TEXT_DIM);
+        previewHeader.setFont(uiFont(Font.BOLD, 12));
+        previewHeader.setBounds(20, 18, 180, 18);
+        previewCard.add(previewHeader);
+
+        previewPanel = new PlayerPreviewPanel();
+        previewPanel.setBounds(52, 48, 156, 272);
+        previewCard.add(previewPanel);
+
+        editorNameLabel = new JLabel(currentUsername);
+        editorNameLabel.setForeground(Color.WHITE);
+        editorNameLabel.setFont(uiFont(Font.BOLD, 15));
+        editorNameLabel.setHorizontalAlignment(JLabel.CENTER);
+        editorNameLabel.setBounds(20, 332, 220, 22);
+        previewCard.add(editorNameLabel);
+
+        JLabel editorModeLabel = new JLabel("Çevrimdışı görünüm");
+        editorModeLabel.setForeground(TEXT_DIM);
+        editorModeLabel.setFont(uiFont(Font.PLAIN, 11));
+        editorModeLabel.setHorizontalAlignment(JLabel.CENTER);
+        editorModeLabel.setBounds(20, 356, 220, 16);
+        previewCard.add(editorModeLabel);
+        profilePanel.add(previewCard);
+
+        CardPanel identityCard = new CardPanel(16);
+        identityCard.setBounds(276, 0, 568, 416);
+
+        JLabel identityHeader = new JLabel("KİMLİK VE SKIN");
+        identityHeader.setForeground(TEXT_DIM);
+        identityHeader.setFont(uiFont(Font.BOLD, 12));
+        identityHeader.setBounds(24, 18, 240, 18);
+        identityCard.add(identityHeader);
+
+        JLabel autoSave = new JLabel("Değişiklikler otomatik kaydedilir");
+        autoSave.setForeground(new Color(150, 160, 176));
+        autoSave.setFont(uiFont(Font.PLAIN, 11));
+        autoSave.setHorizontalAlignment(JLabel.RIGHT);
+        autoSave.setBounds(330, 20, 214, 16);
+        identityCard.add(autoSave);
+
+        JLabel nameLabel = new JLabel("Kullanıcı adı");
+        nameLabel.setForeground(TEXT_DIM);
+        nameLabel.setFont(uiFont(Font.PLAIN, 12));
+        nameLabel.setBounds(24, 58, 300, 18);
+        identityCard.add(nameLabel);
+
+        nameField = new DarkTextField(currentUsername);
+        nameField.setHorizontalAlignment(JTextField.LEFT);
+        nameField.setFont(uiFont(Font.BOLD, 15));
+        nameField.setBounds(24, 80, 300, 40);
+        if (nameField.getDocument() instanceof AbstractDocument doc) {
+            doc.setDocumentFilter(new DocumentFilter() {
+                @Override
+                public void insertString(FilterBypass fb, int offset, String string, AttributeSet attr) throws BadLocationException {
+                    if (string == null) {
+                        return;
+                    }
+                    String current = fb.getDocument().getText(0, fb.getDocument().getLength());
+                    int keep = Math.min(string.length(), Math.max(0, 16 - current.length()));
+                    fb.insertString(offset, string.substring(0, keep), attr);
+                }
+
+                @Override
+                public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs) throws BadLocationException {
+                    String current = fb.getDocument().getText(0, fb.getDocument().getLength());
+                    String replacement = text == null ? "" : text;
+                    int newLength = current.length() - length + replacement.length();
+                    if (newLength > 16) {
+                        replacement = replacement.substring(0, Math.max(0, 16 - (current.length() - length)));
+                    }
+                    fb.replace(offset, length, replacement, attrs);
+                }
+            });
+        }
+        identityCard.add(nameField);
+
+        nameHint = new JLabel("3-16 karakter: harf, sayı veya _");
+        nameHint.setForeground(TEXT_DIM);
+        nameHint.setFont(uiFont(Font.PLAIN, 11));
+        nameHint.setBounds(24, 126, 420, 16);
+        identityCard.add(nameHint);
+
+        JLabel skinLabel = new JLabel("Skin");
+        skinLabel.setForeground(TEXT_DIM);
+        skinLabel.setFont(uiFont(Font.PLAIN, 12));
+        skinLabel.setBounds(24, 160, 200, 18);
+        identityCard.add(skinLabel);
+
+        skinStatusLabel = new JLabel();
+        skinStatusLabel.setForeground(Color.WHITE);
+        skinStatusLabel.setFont(uiFont(Font.PLAIN, 13));
+        skinStatusLabel.setBounds(24, 182, 480, 22);
+        identityCard.add(skinStatusLabel);
+
+        FlatButton chooseSkinButton = new FlatButton("Skin Seç...", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        chooseSkinButton.setFont(uiFont(Font.BOLD, 13));
+        chooseSkinButton.setBounds(24, 216, 168, 40);
+        chooseSkinButton.setToolTipText("64x64 veya 64x32 PNG skin dosyası seç");
+        chooseSkinButton.addActionListener(e -> chooseSkin());
+        identityCard.add(chooseSkinButton);
+
+        FlatButton removeSkinButton = new FlatButton("Kaldır", new Color(52, 44, 46, 235), new Color(78, 55, 58, 245), new Color(40, 33, 35, 245), Color.WHITE, 8);
+        removeSkinButton.setFont(uiFont(Font.BOLD, 13));
+        removeSkinButton.setBounds(204, 216, 100, 40);
+        removeSkinButton.addActionListener(e -> removeSkin());
+        identityCard.add(removeSkinButton);
+
+        modelButton = new FlatButton("", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        modelButton.setFont(uiFont(Font.BOLD, 13));
+        modelButton.setBounds(24, 272, 280, 40);
+        modelButton.setToolTipText("Geniş (4px) ve ince (3px) kol modeli arasında geçiş yap");
+        modelButton.addActionListener(e -> toggleModel());
+        identityCard.add(modelButton);
+
+        JLabel identityNote = new JLabel("<html>Skin yalnızca sende görünür. Geniş model 4 px, ince model 3 px kol kullanır.<br>Kullanıcı adı, skin ve model tüm oyun profillerinde ortaktır.</html>");
+        identityNote.setForeground(new Color(158, 168, 184));
+        identityNote.setFont(uiFont(Font.PLAIN, 11));
+        identityNote.setBounds(24, 330, 520, 56);
+        identityCard.add(identityNote);
+        profilePanel.add(identityCard);
+        contentPanel.add(profilePanel, "profile");
+
+        // ===== MODLAR SEKMESI =====
+        JPanel modsPanel = new JPanel(null);
+        modsPanel.setOpaque(false);
+
+        CardPanel modsCard = new CardPanel(16);
+        modsCard.setBounds(0, 0, 844, 416);
+
+        JLabel modsHeader = new JLabel("MODLAR (FABRIC)");
+        modsHeader.setForeground(TEXT_DIM);
+        modsHeader.setFont(uiFont(Font.BOLD, 12));
+        modsHeader.setBounds(22, 18, 220, 18);
+        modsCard.add(modsHeader);
+
+        fabricToggle = new ToggleButton("Fabric ile başlat");
+        fabricToggle.setSelected(fabricEnabled);
+        fabricToggle.setForeground(Color.WHITE);
+        fabricToggle.setFont(uiFont(Font.PLAIN, 13));
+        fabricToggle.setBounds(22, 46, 166, 36);
+        fabricToggle.setToolTipText("Fabric Loader ile başlatır; modlar aktif profilin mods klasöründen yüklenir");
+        fabricToggle.addActionListener(e -> {
+            if (suppressFabricEvent) {
+                return;
+            }
+            fabricEnabled = fabricToggle.isSelected();
+            Profile p = activeProfile();
+            if (p != null) {
+                p.fabric = fabricEnabled;
+                saveProfiles();
+            }
+            saveProps();
+            updateModsInfo();
+            refreshPlayTab();
+            syncSpecialServerToProfiles();
+            updateSpecialServerStateLabel();
+        });
+        modsCard.add(fabricToggle);
+
+        modsInfoLabel = new JLabel();
+        modsInfoLabel.setForeground(TEXT_DIM);
+        modsInfoLabel.setFont(uiFont(Font.PLAIN, 11));
+        modsInfoLabel.setBounds(198, 54, 150, 22);
+        modsCard.add(modsInfoLabel);
+
+        FlatButton browserButton = new FlatButton("Mod Ara / İndir...", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        browserButton.setFont(uiFont(Font.BOLD, 11));
+        browserButton.setBounds(356, 46, 150, 36);
+        browserButton.setToolTipText("Modrinth'ten 26.1 + Fabric uyumlu mod ara ve indir");
+        browserButton.addActionListener(e -> openModBrowser());
+        modsCard.add(browserButton);
+
+        FlatButton updateButton = new FlatButton("Güncelle", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        updateButton.setFont(uiFont(Font.BOLD, 11));
+        updateButton.setBounds(514, 46, 88, 36);
+        updateButton.setToolTipText("Kurulu modlar için güncelleme kontrol et");
+        updateButton.addActionListener(e -> checkModUpdates());
+        modsCard.add(updateButton);
+
+        FlatButton openModsButton = new FlatButton("Klasörü Aç", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        openModsButton.setFont(uiFont(Font.BOLD, 11));
+        openModsButton.setBounds(610, 46, 106, 36);
+        openModsButton.setToolTipText("Aktif profilin mods klasörünü açar");
+        openModsButton.addActionListener(e -> openModsFolder());
+        modsCard.add(openModsButton);
+
+        FlatButton refreshModsButton = new FlatButton("Yenile", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 8);
+        refreshModsButton.setFont(uiFont(Font.BOLD, 11));
+        refreshModsButton.setBounds(724, 46, 98, 36);
+        refreshModsButton.setToolTipText("Mod listesini yenile");
+        refreshModsButton.addActionListener(e -> {
+            scanMods();
+            statusLabel.setText("Mod listesi yenilendi");
+        });
+        modsCard.add(refreshModsButton);
+
+        modListPanel = new ModListPanel();
+        JScrollPane modScroll = new JScrollPane(modListPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        modScroll.setBounds(22, 100, 800, 294);
+        modScroll.setOpaque(false);
+        modScroll.setBorder(BorderFactory.createEmptyBorder());
+        modScroll.getViewport().setOpaque(false);
+        modScroll.getViewport().setBackground(new Color(0, 0, 0, 0));
+        modScroll.getVerticalScrollBar().setUnitIncrement(42);
+        modScroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+        modsCard.add(modScroll);
+        modsPanel.add(modsCard);
+        contentPanel.add(modsPanel, "mods");
+
+        // ===== PROFILLER SEKMESI =====
+        JPanel profilesPanel = new JPanel(null);
+        profilesPanel.setOpaque(false);
+
+        CardPanel profilesCard = new CardPanel(16);
+        profilesCard.setBounds(0, 0, 844, 416);
+
+        JLabel profilesHeader = new JLabel("OYUN PROFİLLERİ");
+        profilesHeader.setForeground(TEXT_DIM);
+        profilesHeader.setFont(uiFont(Font.BOLD, 12));
+        profilesHeader.setBounds(22, 18, 240, 18);
+        profilesCard.add(profilesHeader);
+
+        JLabel profilesDesc = new JLabel("Her profilin kendi modları, dünyaları ve ayarları vardır. Kullanıcı adı ve skin ortaktır.");
+        profilesDesc.setForeground(new Color(150, 160, 176));
+        profilesDesc.setFont(uiFont(Font.PLAIN, 11));
+        profilesDesc.setBounds(22, 44, 780, 16);
+        profilesCard.add(profilesDesc);
+
+        profileListPanel = new ProfileListPanel();
+        JScrollPane profileScroll = new JScrollPane(profileListPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        profileScroll.setBounds(22, 76, 800, 254);
+        profileScroll.setOpaque(false);
+        profileScroll.setBorder(BorderFactory.createEmptyBorder());
+        profileScroll.getViewport().setOpaque(false);
+        profileScroll.getViewport().setBackground(new Color(0, 0, 0, 0));
+        profileScroll.getVerticalScrollBar().setUnitIncrement(64);
+        profileScroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+        profilesCard.add(profileScroll);
+
+        FlatButton newProfileButton = new FlatButton("+ Yeni Profil", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        newProfileButton.setFont(uiFont(Font.BOLD, 12));
+        newProfileButton.setBounds(22, 350, 150, 42);
+        newProfileButton.setToolTipText("Boş bir oyun profili oluştur");
+        newProfileButton.addActionListener(e -> createBlankProfile());
+        profilesCard.add(newProfileButton);
+
+        FlatButton modpackButton = new FlatButton("Modpack Kur (.mrpack)", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+        modpackButton.setFont(uiFont(Font.BOLD, 12));
+        modpackButton.setBounds(184, 350, 210, 42);
+        modpackButton.setToolTipText("Modrinth .mrpack dosyasından yeni profil kur");
+        modpackButton.addActionListener(e -> chooseModpack());
+        profilesCard.add(modpackButton);
+
+        FlatButton deleteProfileButton = new FlatButton("Sil", new Color(52, 44, 46, 235), new Color(78, 55, 58, 245), new Color(40, 33, 35, 245), Color.WHITE, 8);
+        deleteProfileButton.setFont(uiFont(Font.BOLD, 12));
+        deleteProfileButton.setBounds(406, 350, 90, 42);
+        deleteProfileButton.setToolTipText("Aktif profili sil (Ana Profil hariç)");
+        deleteProfileButton.addActionListener(e -> deleteActiveProfile());
+        profilesCard.add(deleteProfileButton);
+
+        JLabel profilesHint = new JLabel("Silmek istediğin profili önce seç.");
+        profilesHint.setForeground(new Color(150, 160, 176));
+        profilesHint.setFont(uiFont(Font.PLAIN, 11));
+        profilesHint.setBounds(516, 361, 300, 18);
+        profilesCard.add(profilesHint);
+        profilesPanel.add(profilesCard);
+        contentPanel.add(profilesPanel, "profiles");
+
+        // ===== SUNUCULAR SEKMESI =====
+        JPanel serversPanel = new JPanel(null);
+        serversPanel.setOpaque(false);
+
+        CardPanel serversCard = new CardPanel(16);
+        serversCard.setBounds(0, 0, 844, 416);
+
+        JLabel serversHeader = new JLabel("ÖZEL SUNUCU");
+        serversHeader.setForeground(TEXT_DIM);
+        serversHeader.setFont(uiFont(Font.BOLD, 12));
+        serversHeader.setBounds(22, 18, 240, 18);
+        serversCard.add(serversHeader);
+
+        JLabel serversDesc = new JLabel("Judycraft özel sunucusudur. Sunucu bilgileri launcher her açıldığında uzak dosyadan kontrol edilir ve oyunun sunucu listesi yenilenir.");
+        serversDesc.setForeground(new Color(150, 160, 176));
+        serversDesc.setFont(uiFont(Font.PLAIN, 11));
+        serversDesc.setBounds(22, 44, 780, 16);
+        serversCard.add(serversDesc);
+
+        CardPanel serverBox = new CardPanel(12);
+        serverBox.setBounds(22, 86, 800, 116);
+        JLabel serverDot = new JLabel("●");
+        serverDot.setForeground(ACCENT);
+        serverDot.setFont(uiFont(Font.PLAIN, 16));
+        serverDot.setBounds(20, 36, 18, 20);
+        serverBox.add(serverDot);
+
+        JLabel serverName = new JLabel(specialServerName);
+        serverNameLabel = serverName;
+        serverName.setForeground(Color.WHITE);
+        serverName.setFont(displayFont(Font.BOLD, 22));
+        serverName.setBounds(44, 20, 300, 32);
+        serverBox.add(serverName);
+
+        JLabel serverAddress = new JLabel(specialServerAddress);
+        serverAddressLabel = serverAddress;
+        serverAddress.setForeground(new Color(158, 168, 184));
+        serverAddress.setFont(uiFont(Font.PLAIN, 12));
+        serverAddress.setBounds(44, 58, 300, 18);
+        serverBox.add(serverAddress);
+
+        JLabel serverBadge = new JLabel();
+        serverBadgeLabel = serverBadge;
+        serverBadge.setForeground(ACCENT);
+        serverBadge.setFont(uiFont(Font.BOLD, 11));
+        serverBadge.setHorizontalAlignment(JLabel.RIGHT);
+        serverBadge.setBounds(380, 46, 400, 22);
+        updateSpecialServerLabels();
+        serverBox.add(serverBadge);
+        serversCard.add(serverBox);
+
+        specialServerRequirementLabel = new JLabel();
+        specialServerRequirementLabel.setForeground(new Color(158, 168, 184));
+        specialServerRequirementLabel.setFont(uiFont(Font.PLAIN, 11));
+        specialServerRequirementLabel.setBounds(22, 210, 790, 18);
+        serversCard.add(specialServerRequirementLabel);
+
+        JLabel visibilityLabel = new JLabel("GÖRÜNÜRLÜK");
+        visibilityLabel.setForeground(TEXT_DIM);
+        visibilityLabel.setFont(uiFont(Font.BOLD, 12));
+        visibilityLabel.setBounds(22, 238, 240, 18);
+        serversCard.add(visibilityLabel);
+
+        specialServerToggle = new ToggleButton("Oyun içi sunucu listesinde göster");
+        specialServerToggle.setSelected(specialServerVisible);
+        specialServerToggle.setForeground(Color.WHITE);
+        specialServerToggle.setFont(uiFont(Font.PLAIN, 14));
+        specialServerToggle.setBounds(22, 264, 360, 44);
+        specialServerToggle.setToolTipText("Açıkken judycraft oyunun sunucu listesinde en üstte görünür; kapalıyken gizlenir");
+        specialServerToggle.addActionListener(e -> setSpecialServerVisible(specialServerToggle.isSelected()));
+        serversCard.add(specialServerToggle);
+
+        specialServerStateLabel = new JLabel();
+        specialServerStateLabel.setFont(uiFont(Font.BOLD, 12));
+        specialServerStateLabel.setBounds(398, 276, 320, 20);
+        serversCard.add(specialServerStateLabel);
+        updateSpecialServerStateLabel();
+
+        JLabel serversNote = new JLabel("<html>Açıkken judycraft yalnızca Fabric ile başlatıldığında en üstte görünür; oyun içinden düzenlenemez veya silinemez.<br>Gereken modlar eksikse oyuna başlarken otomatik indirilir. Kapalıyken judycraft gizlenir; kendi eklediğin sunucular normal çalışır.</html>");
+        serversNote.setForeground(new Color(158, 168, 184));
+        serversNote.setFont(uiFont(Font.PLAIN, 11));
+        serversNote.setBounds(22, 336, 790, 50);
+        serversCard.add(serversNote);
+        serversPanel.add(serversCard);
+        contentPanel.add(serversPanel, "servers");
+
+        // Alt durum cubugu
+        statusLabel = new JLabel("Hazır • Ayarlar otomatik kaydedilir");
+        statusLabel.setForeground(TEXT_DIM);
+        statusLabel.setFont(uiFont(Font.PLAIN, 11));
+        statusLabel.setBounds(32, 566, 560, 18);
+        launcherPanel.add(statusLabel);
+
+        JLabel hint = new JLabel("Kullanıcı adı ve skin tüm profillerde ortaktır");
+        hint.setForeground(new Color(150, 160, 176, 200));
+        hint.setFont(uiFont(Font.PLAIN, 11));
+        hint.setHorizontalAlignment(JLabel.RIGHT);
+        hint.setBounds(600, 566, 272, 18);
+        launcherPanel.add(hint);
+
+        nameField.getDocument().addDocumentListener(new DocumentListener() {
+            private void changed() {
+                onNameChanged();
+            }
+
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                changed();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                changed();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                changed();
+            }
+        });
+
+        refreshSkinUi();
+        updateNameHint();
+        updateLaunchEnabled();
+        scanMods();
+        showTab("play");
+
+        Image icon = loadImageFile(root.resolve("assets-26.1").resolve("icons").resolve("icon_128x128.png"));
+        if (icon != null) {
+            frame.setIconImage(icon);
+        }
+        frame.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                if (isValidName(currentUsername)) {
+                    writeUsername(currentUsername);
+                }
+                saveProps();
+            }
+        });
+        frame.setContentPane(launcherPanel);
+        frame.setResizable(false);
+        frame.pack();
+        frame.setLocationRelativeTo(null);
+        frame.setVisible(true);
+        launcherPanel.startAnimation();
+    }
+
+    private static void showTab(String id) {
+        if (contentLayout == null || contentPanel == null) {
+            return;
+        }
+        activeTab = id;
+        contentLayout.show(contentPanel, id);
+        if (navPlay != null) {
+            navPlay.setActive(id.equals("play"));
+        }
+        if (navProfile != null) {
+            navProfile.setActive(id.equals("profile"));
+        }
+        if (navMods != null) {
+            navMods.setActive(id.equals("mods"));
+        }
+        if (navProfiles != null) {
+            navProfiles.setActive(id.equals("profiles"));
+        }
+        if (navServers != null) {
+            navServers.setActive(id.equals("servers"));
+        }
+        if (id.equals("play")) {
+            refreshPlayTab();
+        } else if (id.equals("profile")) {
+            refreshSkinUi();
+            updateNameHint();
+        } else if (id.equals("mods")) {
+            scanMods();
+        } else if (id.equals("profiles")) {
+            if (profileListPanel != null) {
+                profileListPanel.refresh();
+            }
+            refreshPlayTab();
+        } else if (id.equals("servers")) {
+            updateSpecialServerStateLabel();
+        }
+    }
+
+    private static int countEnabledMods(Path modsDir) {
+        if (modsDir == null || !Files.isDirectory(modsDir)) {
+            return 0;
+        }
+        try (Stream<Path> stream = Files.list(modsDir)) {
+            return (int) stream
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".jar"))
+                .count();
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private static void refreshPlayTab() {
+        Profile p = activeProfile();
+        int mods = countEnabledMods(activeModsDir());
+        if (playProfileNameLabel != null) {
+            playProfileNameLabel.setText(p != null ? p.name : "-");
+            playProfileMetaLabel.setText((fabricEnabled ? "Fabric 0.20.1" : "Vanilla") + "  •  " + mods + " mod");
+        }
+        if (playPlayerNameLabel != null) {
+            playPlayerNameLabel.setText(currentUsername);
+        }
+        if (playPlayerSkinLabel != null) {
+            boolean hasSkin = currentSkin != null && Files.isRegularFile(skinFile());
+            playPlayerSkinLabel.setText((hasSkin ? "Skin: local.png" : "Skin: varsayılan") + "  •  " + (slimModel ? "İnce model" : "Geniş model"));
+            playPlayerSkinLabel.setForeground(hasSkin ? ACCENT : TEXT_DIM);
+        }
+        if (playPreviewPanel != null) {
+            playPreviewPanel.setSkin(currentSkin, slimModel);
+        }
+        if (editorNameLabel != null) {
+            editorNameLabel.setText(currentUsername);
+        }
+    }
+
+    private static void onNameChanged() {
+        String raw = nameField.getText().trim();
+        if (isValidName(raw)) {
+            currentUsername = raw;
+            summaryNameLabel.setText(raw);
+            writeUsername(raw);
+        } else {
+            summaryNameLabel.setText(raw.isEmpty() ? "—" : raw);
+        }
+        updateNameHint();
+        updateLaunchEnabled();
+        refreshPlayTab();
+    }
+
+    private static void updateNameHint() {
+        String raw = nameField != null ? nameField.getText().trim() : "";
+        boolean valid = isValidName(raw);
+        if (nameHint != null) {
+            nameHint.setForeground(valid ? TEXT_DIM : ERROR);
+            nameHint.setText(valid ? "3-16 karakter: harf, sayı veya _" : "Geçersiz ad: 3-16 karakter (harf, sayı, _)");
+        }
+    }
+
+    private static void updateLaunchEnabled() {
+        if (launchButton != null) {
+            launchButton.setEnabled(!gameRunning && isValidName(currentUsername));
+        }
+    }
+
+    private static void refreshSkinUi() {
+        boolean hasSkin = currentSkin != null && Files.isRegularFile(skinFile());
+        if (summarySkinLabel != null) {
+            summarySkinLabel.setText(hasSkin ? "Skin: local.png" : "Skin: varsayılan");
+            summarySkinLabel.setForeground(hasSkin ? ACCENT : TEXT_DIM);
+        }
+        if (skinStatusLabel != null) {
+            if (hasSkin) {
+                String size = currentSkin != null ? currentSkin.getWidth() + "x" + currentSkin.getHeight() : "?";
+                skinStatusLabel.setText("Skin: local.png (" + size + ")");
+            } else {
+                skinStatusLabel.setText("Skin: yok (varsayılan görünüm)");
+            }
+        }
+        if (modelButton != null) {
+            modelButton.setText("Model: " + (slimModel ? "İnce (3px)" : "Geniş (4px)"));
+        }
+        if (previewPanel != null) {
+            previewPanel.setSkin(currentSkin, slimModel);
+        }
+        if (summaryHead != null) {
+            summaryHead.setSkin(currentSkin);
+        }
+        refreshPlayTab();
+    }
+
+    private static void toggleModel() {
+        slimModel = !slimModel;
+        writeModel();
+        refreshSkinUi();
+        if (statusLabel != null) {
+            statusLabel.setText("Model kaydedildi: " + (slimModel ? "İnce (3px)" : "Geniş (4px)"));
+        }
+    }
+
+    private static void chooseSkin() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Skin PNG seç");
+        chooser.setFileFilter(new FileNameExtensionFilter("Minecraft skini (*.png)", "png"));
+        String lastDir = props.getProperty("skinDir", "");
+        if (!lastDir.isEmpty()) {
+            File dir = new File(lastDir);
+            if (dir.isDirectory()) {
+                chooser.setCurrentDirectory(dir);
+            }
+        }
+        int result = chooser.showOpenDialog(frame);
+        if (result == JFileChooser.APPROVE_OPTION && chooser.getSelectedFile() != null) {
+            File chosen = chooser.getSelectedFile();
+            props.setProperty("skinDir", chosen.getParent());
+            importSkin(chosen.toPath());
+        }
+    }
+
+    private static void importSkin(Path source) {
+        try {
+            if (!Files.isRegularFile(source)) {
+                JOptionPane.showMessageDialog(frame, "Dosya bulunamadı: " + source, "Hata", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            BufferedImage image = ImageIO.read(source.toFile());
+            if (image == null || image.getWidth() != 64 || (image.getHeight() != 64 && image.getHeight() != 32)) {
+                JOptionPane.showMessageDialog(frame, "Geçersiz skin. PNG 64x64 veya 64x32 olmalı.", "Hata", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+            Path target = skinFile();
+            Files.createDirectories(target.getParent());
+            if (!source.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())) {
+                Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            BufferedImage copied = ImageIO.read(target.toFile());
+            currentSkin = copied != null ? copied : image;
+            refreshSkinUi();
+            saveProps();
+            statusLabel.setText("Skin yüklendi: " + image.getWidth() + "x" + image.getHeight());
+        } catch (Throwable t) {
+            JOptionPane.showMessageDialog(frame, "Skin yüklenemedi: " + t.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private static void removeSkin() {
+        try {
+            Files.deleteIfExists(skinFile());
+        } catch (IOException ignored) {
+        }
+        currentSkin = loadSkinImage();
+        refreshSkinUi();
+        statusLabel.setText("Skin kaldırıldı (varsayılan görünüm)");
+    }
+
+    private static void openModsFolder() {
+        try {
+            Path modsDir = activeModsDir();
+            Files.createDirectories(modsDir);
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                Desktop.getDesktop().open(modsDir.toFile());
+            } else {
+                JOptionPane.showMessageDialog(frame, "Mod klasörü: " + modsDir, "Modlar", JOptionPane.INFORMATION_MESSAGE);
+            }
+        } catch (Throwable t) {
+            JOptionPane.showMessageDialog(frame, "Klasör açılamadı: " + activeModsDir(), "Hata", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private static void updateModsInfo() {
+        if (modsInfoLabel == null) {
+            return;
+        }
+        int enabledCount = 0;
+        for (ModEntry entry : modEntries) {
+            if (entry.enabled) {
+                enabledCount++;
+            }
+        }
+        String prefix = fabricEnabled ? "Fabric 0.20.1" : "Fabric kapalı";
+        modsInfoLabel.setText(prefix + " • " + enabledCount + " mod");
+        modsInfoLabel.setForeground(fabricEnabled ? TEXT_DIM : ERROR);
+    }
+
+    private static void scanMods() {
+        Path modsDir = activeModsDir();
+        List<ModEntry> list = new ArrayList<>();
+        try {
+            Files.createDirectories(modsDir);
+            try (Stream<Path> stream = Files.list(modsDir)) {
+                List<Path> files = stream
+                    .filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String n = p.getFileName().toString().toLowerCase();
+                        return n.endsWith(".jar") || n.endsWith(".jar.disabled");
+                    })
+                    .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase()))
+                    .toList();
+                for (Path file : files) {
+                    String fileName = file.getFileName().toString();
+                    boolean enabled = !fileName.toLowerCase().endsWith(".disabled");
+                    String baseName = fileName;
+                    if (baseName.toLowerCase().endsWith(".disabled")) {
+                        baseName = baseName.substring(0, baseName.length() - ".disabled".length());
+                    }
+                    String[] meta = readModMeta(file);
+                    String displayName = meta != null && !meta[0].isEmpty() ? meta[0] : baseName;
+                    String version = meta != null ? meta[1] : "";
+                    list.add(new ModEntry(file, fileName, displayName, version, enabled));
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        list.sort(Comparator.comparing((ModEntry e) -> !e.enabled).thenComparing(e -> e.displayName.toLowerCase()));
+        modEntries = list;
+        if (modListPanel != null) {
+            modListPanel.updateEntries(modEntries);
+        }
+        updateModsInfo();
+        refreshPlayTab();
+        if (profileListPanel != null) {
+            profileListPanel.refresh();
+        }
+    }
+
+    private static String[] readModMeta(Path file) {
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            ZipEntry entry = zip.getEntry("fabric.mod.json");
+            if (entry != null) {
+                try (InputStream in = zip.getInputStream(entry)) {
+                    String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    return new String[]{extractJsonString(json, "name"), extractJsonString(json, "version")};
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static String extractJsonString(String json, String key) {
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+        if (m.find()) {
+            return m.group(1).replace("\\\"", "\"").replace("\\\\", "\\");
+        }
+        return "";
+    }
+
+    private static void toggleMod(int row) {
+        if (row < 0 || row >= modEntries.size()) {
+            return;
+        }
+        ModEntry entry = modEntries.get(row);
+        Path source = entry.file;
+        Path target;
+        if (entry.enabled) {
+            target = source.resolveSibling(entry.fileName + ".disabled");
+        } else {
+            String name = entry.fileName;
+            if (name.toLowerCase().endsWith(".disabled")) {
+                name = name.substring(0, name.length() - ".disabled".length());
+            }
+            target = source.resolveSibling(name);
+        }
+        try {
+            Files.move(source, target);
+            scanMods();
+            statusLabel.setText("Mod " + (entry.enabled ? "kapatıldı: " : "açıldı: ") + entry.displayName);
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(frame, "Mod değiştirilemedi: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private static void setStatus(String text) {
+        SwingUtilities.invokeLater(() -> {
+            if (statusLabel != null) {
+                statusLabel.setText(text);
+            }
+        });
+    }
+
+    private static void openModBrowser() {
+        if (frame == null) {
+            return;
+        }
+        ModBrowserDialog dialog = new ModBrowserDialog(frame);
+        dialog.setVisible(true);
+        scanMods();
+    }
+
+    private static String sha1(Path file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-1");
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                md.update(buffer, 0, read);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
+    }
+
+    private static String httpPostJson(String url, String body) throws IOException {
+        HttpURLConnection connection = openConnection(url);
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/json");
+        connection.setRequestProperty("Accept", "application/json");
+        try (OutputStream out = connection.getOutputStream()) {
+            out.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = connection.getResponseCode();
+        if (code < 200 || code >= 300) {
+            throw new IOException("HTTP " + code);
+        }
+        try (InputStream in = connection.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> asList(Object value) {
+        return value instanceof List ? (List<Object>) value : List.of();
+    }
+
+    private static String str(Map<String, Object> map, String key, String fallback) {
+        if (map == null) {
+            return fallback;
+        }
+        Object value = map.get(key);
+        return value == null ? fallback : String.valueOf(value);
+    }
+
+    private static long num(Map<String, Object> map, String key) {
+        if (map == null) {
+            return 0L;
+        }
+        Object value = map.get(key);
+        return value instanceof Number ? ((Number) value).longValue() : 0L;
+    }
+
+    private static String fileSha1(Map<String, Object> file) {
+        Map<String, Object> hashes = asMap(file.get("hashes"));
+        return hashes == null ? "" : str(hashes, "sha1", "");
+    }
+
+    private static Map<String, Object> primaryFile(Map<String, Object> version) {
+        Map<String, Object> first = null;
+        for (Object o : asList(version.get("files"))) {
+            Map<String, Object> file = asMap(o);
+            if (file == null) {
+                continue;
+            }
+            if (first == null) {
+                first = file;
+            }
+            if (Boolean.TRUE.equals(file.get("primary"))) {
+                return file;
+            }
+        }
+        return first;
+    }
+
+    private static Map<String, Object> pickVersionForProject(String projectId) throws IOException {
+        String url = MODRINTH_API + "/project/" + URLEncoder.encode(projectId, StandardCharsets.UTF_8).replace("+", "%20")
+            + "/version?loaders=%5B%22fabric%22%5D&game_versions=%5B%2226.1%22%5D";
+        List<Object> versions = asList(MiniJson.parse(httpGet(url)));
+        Map<String, Object> best = null;
+        for (Object o : versions) {
+            Map<String, Object> version = asMap(o);
+            if (version == null || primaryFile(version) == null) {
+                continue;
+            }
+            if ("release".equals(str(version, "version_type", ""))) {
+                return version;
+            }
+            if (best == null) {
+                best = version;
+            }
+        }
+        if (best == null) {
+            throw new IOException("26.1 + Fabric için uyumlu sürüm bulunamadı");
+        }
+        return best;
+    }
+
+    private static Map<String, Path> installedProjectFiles() {
+        return installedProjectFiles(false);
+    }
+
+    private static Map<String, Path> installedProjectFiles(boolean includeDisabled) {
+        Map<String, Path> result = new LinkedHashMap<>();
+        try {
+            Path modsDir = activeModsDir();
+            Files.createDirectories(modsDir);
+            List<Path> files;
+            try (Stream<Path> stream = Files.list(modsDir)) {
+                files = stream
+                    .filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                        return n.endsWith(".jar") || (includeDisabled && n.endsWith(".jar.disabled"));
+                    })
+                    .sorted()
+                    .toList();
+            }
+            if (files.isEmpty()) {
+                return result;
+            }
+            Map<String, Path> hashToPath = new LinkedHashMap<>();
+            for (Path file : files) {
+                try {
+                    hashToPath.put(sha1(file), file);
+                } catch (Exception ignored) {
+                }
+            }
+            if (hashToPath.isEmpty()) {
+                return result;
+            }
+            StringBuilder hashes = new StringBuilder("[");
+            boolean first = true;
+            for (String hash : hashToPath.keySet()) {
+                if (!first) {
+                    hashes.append(',');
+                }
+                hashes.append('"').append(hash).append('"');
+                first = false;
+            }
+            hashes.append(']');
+            String response = httpPostJson(MODRINTH_API + "/version_files", "{\"hashes\":" + hashes + ",\"algorithm\":\"sha1\"}");
+            Map<String, Object> map = asMap(MiniJson.parse(response));
+            if (map != null) {
+                for (Map.Entry<String, Object> entry : map.entrySet()) {
+                    Map<String, Object> version = asMap(entry.getValue());
+                    Path file = hashToPath.get(entry.getKey());
+                    if (version != null && file != null) {
+                        String projectId = str(version, "project_id", "");
+                        if (!projectId.isEmpty()) {
+                            result.put(projectId, file);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
+    private static int installProject(String projectId, Set<String> projects, Map<String, Path> projectFiles, int depth, Consumer<String> progress) throws IOException {
+        if (projectId == null || projectId.isEmpty() || depth > 4 || !projects.add(projectId)) {
+            return 0;
+        }
+        progress.accept("Sürüm seçiliyor...");
+        Map<String, Object> version = pickVersionForProject(projectId);
+        Map<String, Object> file = primaryFile(version);
+        String fileName = str(file, "filename", "");
+        String url = str(file, "url", "");
+        if (fileName.isEmpty() || url.isEmpty() || fileName.contains("/") || fileName.contains("\\")) {
+            throw new IOException("Geçersiz dosya bilgisi");
+        }
+        progress.accept("İndiriliyor: " + fileName);
+        Path modsDir = activeModsDir();
+        Files.createDirectories(modsDir);
+        Path target = modsDir.resolve(fileName);
+        Path part = modsDir.resolve(fileName + ".part");
+        downloadFile(url, part);
+        Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+        Path old = projectFiles.get(projectId);
+        if (old != null && !old.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())) {
+            Files.deleteIfExists(old);
+        }
+        projectFiles.put(projectId, target);
+        int count = 1;
+        List<String> optionalCandidates = new ArrayList<>();
+        List<String> embeddedCandidates = new ArrayList<>();
+        for (Object o : asList(version.get("dependencies"))) {
+            Map<String, Object> dep = asMap(o);
+            if (dep == null) {
+                continue;
+            }
+            String depType = str(dep, "dependency_type", "");
+            String depProject = str(dep, "project_id", "");
+            String depVersion = str(dep, "version_id", "");
+            if ("incompatible".equals(depType)) {
+                continue;
+            }
+            if (!"required".equals(depType)) {
+                if (!depProject.isEmpty()) {
+                    if ("optional".equals(depType)) {
+                        optionalCandidates.add(depProject);
+                    } else if ("embedded".equals(depType)) {
+                        embeddedCandidates.add(depProject);
+                    }
+                }
+                continue;
+            }
+            if (!depProject.isEmpty()) {
+                count += installProject(depProject, projects, projectFiles, depth + 1, progress);
+            } else if (!depVersion.isEmpty()) {
+                try {
+                    Map<String, Object> dv = asMap(MiniJson.parse(httpGet(MODRINTH_API + "/version/" + URLEncoder.encode(depVersion, StandardCharsets.UTF_8).replace("+", "%20"))));
+                    if (dv != null) {
+                        String p = str(dv, "project_id", "");
+                        if (!p.isEmpty()) {
+                            count += installProject(p, projects, projectFiles, depth + 1, progress);
+                        }
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        List<String> resolveCandidates = new ArrayList<>(optionalCandidates);
+        resolveCandidates.addAll(embeddedCandidates);
+        count += resolveMissingModDependencies(target, resolveCandidates, projects, projectFiles, depth, progress);
+        return count;
+    }
+
+    private static int resolveMissingModDependencies(Path modJar, List<String> candidateProjects, Set<String> projects, Map<String, Path> projectFiles, int depth, Consumer<String> progress) throws IOException {
+        Set<String> missing = new HashSet<>(requiredModIds(modJar));
+        missing.removeAll(installedModIds());
+        if (missing.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        Set<String> checked = new HashSet<>();
+        int guard = 0;
+        while (!missing.isEmpty() && guard++ < 8) {
+            boolean installedOne = false;
+            for (String candidate : candidateProjects) {
+                if (candidate == null || candidate.isEmpty() || projects.contains(candidate) || !checked.add(candidate)) {
+                    continue;
+                }
+                try {
+                    progress.accept("Bağımlılık kontrol ediliyor...");
+                    Map<String, Object> version = pickVersionForProject(candidate);
+                    Map<String, Object> file = primaryFile(version);
+                    if (file == null) {
+                        continue;
+                    }
+                    String url = str(file, "url", "");
+                    if (url.isEmpty()) {
+                        continue;
+                    }
+                    Path tmpDir = runDir.resolve(".launcher");
+                    Files.createDirectories(tmpDir);
+                    Path tmp = tmpDir.resolve("dep-check-" + candidate + ".jar");
+                    downloadFile(url, tmp);
+                    Set<String> ids = new HashSet<>();
+                    collectModIds(tmp, ids, 0);
+                    Files.deleteIfExists(tmp);
+                    if (ids.stream().anyMatch(missing::contains)) {
+                        count += installProject(candidate, projects, projectFiles, depth + 1, progress);
+                        installedOne = true;
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!installedOne) {
+                break;
+            }
+            missing = new HashSet<>(requiredModIds(modJar));
+            missing.removeAll(installedModIds());
+        }
+        return count;
+    }
+
+    private static Set<String> installedModIds() {
+        Set<String> ids = new HashSet<>();
+        Path modsDir = activeModsDir();
+        if (!Files.isDirectory(modsDir)) {
+            return ids;
+        }
+        try (Stream<Path> stream = Files.list(modsDir)) {
+            List<Path> jars = stream
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".jar"))
+                .toList();
+            for (Path jar : jars) {
+                collectModIds(jar, ids, 0);
+            }
+        } catch (IOException ignored) {
+        }
+        return ids;
+    }
+
+    private static void collectModIds(Path jarFile, Set<String> ids, int depth) {
+        if (depth > 2) {
+            return;
+        }
+        try (ZipFile zip = new ZipFile(jarFile.toFile())) {
+            ZipEntry entry = zip.getEntry("fabric.mod.json");
+            if (entry != null) {
+                try (InputStream in = zip.getInputStream(entry)) {
+                    String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    String id = extractJsonString(json, "id");
+                    if (!id.isEmpty()) {
+                        ids.add(id);
+                    }
+                    Matcher provides = Pattern.compile("\"provides\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
+                    if (provides.find()) {
+                        Matcher item = Pattern.compile("\"([^\"]+)\"").matcher(provides.group(1));
+                        while (item.find()) {
+                            ids.add(item.group(1));
+                        }
+                    }
+                }
+            }
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry nested = entries.nextElement();
+                String name = nested.getName();
+                if (!nested.isDirectory() && name.startsWith("META-INF/jars/") && name.toLowerCase().endsWith(".jar")) {
+                    Path tmp = Files.createTempFile("judycraft-nested-", ".jar");
+                    try (InputStream in = zip.getInputStream(nested)) {
+                        Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+                        collectModIds(tmp, ids, depth + 1);
+                    } finally {
+                        Files.deleteIfExists(tmp);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static Set<String> requiredModIds(Path jarFile) {
+        Set<String> required = new HashSet<>();
+        try (ZipFile zip = new ZipFile(jarFile.toFile())) {
+            ZipEntry entry = zip.getEntry("fabric.mod.json");
+            if (entry != null) {
+                try (InputStream in = zip.getInputStream(entry)) {
+                    String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    Matcher depends = Pattern.compile("\"depends\"\\s*:\\s*\\{([^}]*)\\}").matcher(json);
+                    if (depends.find()) {
+                        Matcher key = Pattern.compile("\"([^\"]+)\"\\s*:").matcher(depends.group(1));
+                        while (key.find()) {
+                            String id = key.group(1);
+                            if (!id.equals("minecraft") && !id.equals("java") && !id.equals("fabricloader")) {
+                                required.add(id);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return required;
+    }
+
+    private static void checkModUpdates() {
+        Thread thread = new Thread(() -> {
+            setStatus("Güncellemeler kontrol ediliyor...");
+            try {
+                Path modsDir = activeModsDir();
+                Files.createDirectories(modsDir);
+                List<Path> jars;
+                try (Stream<Path> stream = Files.list(modsDir)) {
+                    jars = stream
+                        .filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".jar"))
+                        .sorted()
+                        .toList();
+                }
+                if (jars.isEmpty()) {
+                    setStatus("Kurulu mod yok");
+                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(frame, "Kurulu mod yok. Önce bir mod indir.", "Mod Güncellemeleri", JOptionPane.INFORMATION_MESSAGE));
+                    return;
+                }
+                Map<String, Path> hashToPath = new LinkedHashMap<>();
+                for (Path jar : jars) {
+                    try {
+                        hashToPath.put(sha1(jar), jar);
+                    } catch (Exception ignored) {
+                    }
+                }
+                StringBuilder hashes = new StringBuilder("[");
+                boolean first = true;
+                for (String hash : hashToPath.keySet()) {
+                    if (!first) {
+                        hashes.append(',');
+                    }
+                    hashes.append('"').append(hash).append('"');
+                    first = false;
+                }
+                hashes.append(']');
+                String body = "{\"hashes\":" + hashes + ",\"algorithm\":\"sha1\",\"loaders\":[\"fabric\"],\"game_versions\":[\"26.1\"]}";
+                String response = httpPostJson(MODRINTH_API + "/version_files/update", body);
+                Map<String, Object> updates = asMap(MiniJson.parse(response));
+                List<String> updated = new ArrayList<>();
+                if (updates != null) {
+                    for (Map.Entry<String, Object> entry : updates.entrySet()) {
+                        Path current = hashToPath.get(entry.getKey());
+                        Map<String, Object> version = asMap(entry.getValue());
+                        if (current == null || version == null) {
+                            continue;
+                        }
+                        Map<String, Object> file = primaryFile(version);
+                        if (file == null) {
+                            continue;
+                        }
+                        String newSha = fileSha1(file);
+                        if (newSha.isEmpty() || newSha.equalsIgnoreCase(entry.getKey())) {
+                            continue;
+                        }
+                        String fileName = str(file, "filename", "");
+                        String url = str(file, "url", "");
+                        if (fileName.isEmpty() || url.isEmpty() || fileName.contains("/") || fileName.contains("\\")) {
+                            continue;
+                        }
+                        Path target = modsDir.resolve(fileName);
+                        Path part = modsDir.resolve(fileName + ".part");
+                        downloadFile(url, part);
+                        Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+                        if (!current.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())) {
+                            Files.deleteIfExists(current);
+                        }
+                        updated.add(current.getFileName().toString() + " → " + fileName);
+                    }
+                }
+                final List<String> changed = updated;
+                SwingUtilities.invokeLater(() -> {
+                    scanMods();
+                    if (changed.isEmpty()) {
+                        statusLabel.setText("Tüm modlar güncel");
+                        JOptionPane.showMessageDialog(frame, "Tüm modlar güncel.", "Mod Güncellemeleri", JOptionPane.INFORMATION_MESSAGE);
+                    } else {
+                        statusLabel.setText(changed.size() + " mod güncellendi");
+                        JOptionPane.showMessageDialog(frame, "Güncellendi:\n- " + String.join("\n- ", changed), "Mod Güncellemeleri", JOptionPane.INFORMATION_MESSAGE);
+                    }
+                });
+            } catch (Throwable ex) {
+                setStatus("Güncelleme kontrolü başarısız");
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(frame, "Güncelleme kontrol edilemedi: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE));
+            }
+        }, "Judycraft-ModUpdate");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static HttpURLConnection openConnection(String url) throws IOException {
+        return openConnection(url, 15000, 60000);
+    }
+
+    private static HttpURLConnection openConnection(String url, int connectTimeoutMs, int readTimeoutMs) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        connection.setInstanceFollowRedirects(true);
+        connection.setConnectTimeout(connectTimeoutMs);
+        connection.setReadTimeout(readTimeoutMs);
+        connection.setRequestProperty("User-Agent", "JudycraftLauncher/1.0 (local)");
+        return connection;
+    }
+
+    private static String httpGet(String url) throws IOException {
+        HttpURLConnection connection = openConnection(url);
+        connection.setRequestProperty("Accept", "application/json");
+        int code = connection.getResponseCode();
+        if (code < 200 || code >= 300) {
+            throw new IOException("HTTP " + code);
+        }
+        try (InputStream in = connection.getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void downloadFile(String url, Path target) throws IOException {
+        Files.createDirectories(target.getParent());
+        HttpURLConnection connection = openConnection(url);
+        int code = connection.getResponseCode();
+        if (code < 200 || code >= 300) {
+            throw new IOException("HTTP " + code + " - " + url);
+        }
+        try (InputStream in = connection.getInputStream(); OutputStream out = Files.newOutputStream(target)) {
+            in.transferTo(out);
+        }
+    }
+
+    private static Path fabricLibrariesDir() {
+        return root.resolve("fabric-libraries");
+    }
+
+    private static Path fabricProfileFile() {
+        return fabricLibrariesDir().resolve("fabric-profile.json");
+    }
+
+    private static void ensureFabricLibraries() throws IOException {
+        Path dir = fabricLibrariesDir();
+        Files.createDirectories(dir);
+        Path profile = fabricProfileFile();
+        if (!Files.isRegularFile(profile) || Files.size(profile) < 20) {
+            downloadFile(FABRIC_PROFILE_URL, profile);
+        }
+        String json = Files.readString(profile, StandardCharsets.UTF_8);
+        Matcher libraryMatcher = Pattern.compile("\\{[^{}]*\"name\"\\s*:\\s*\"([^\"]+)\"[^{}]*\\}").matcher(json);
+        while (libraryMatcher.find()) {
+            String object = libraryMatcher.group();
+            Matcher urlMatcher = Pattern.compile("\"url\"\\s*:\\s*\"([^\"]+)\"").matcher(object);
+            if (!urlMatcher.find()) {
+                continue;
+            }
+            String[] parts = libraryMatcher.group(1).split(":");
+            if (parts.length < 3) {
+                continue;
+            }
+            String group = parts[0];
+            String artifact = parts[1];
+            String version = parts[parts.length - 1];
+            String rel = group.replace('.', '/') + "/" + artifact + "/" + version + "/" + artifact + "-" + version + ".jar";
+            Path target = dir.resolve(rel.replace('/', File.separatorChar));
+            if (!Files.isRegularFile(target) || Files.size(target) < 100) {
+                downloadFile(urlMatcher.group(1).replaceAll("/+$", "") + "/" + rel, target);
+            }
+        }
+    }
+
+    private static String fabricProfileValue(String key, String fallback) {
+        try {
+            Path profile = fabricProfileFile();
+            if (Files.isRegularFile(profile)) {
+                String json = Files.readString(profile, StandardCharsets.UTF_8);
+                Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+                if (m.find()) {
+                    return m.group(1);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return fallback;
+    }
+
+    private static BufferedImage loadSkinImage() {
+        Path local = skinFile();
+        if (Files.isRegularFile(local)) {
+            try {
+                BufferedImage image = ImageIO.read(local.toFile());
+                if (image != null) {
+                    return image;
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        try {
+            Path originalJar = root.resolve("26.1").resolve("26.1.jar");
+            if (Files.isRegularFile(originalJar)) {
+                try (ZipFile zip = new ZipFile(originalJar.toFile())) {
+                    ZipEntry entry = zip.getEntry("assets/minecraft/textures/entity/player/wide/steve.png");
+                    if (entry != null) {
+                        try (InputStream in = zip.getInputStream(entry)) {
+                            return ImageIO.read(in);
+                        }
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    private static Image loadImageFile(Path path) {
+        try {
+            if (Files.isRegularFile(path)) {
+                return ImageIO.read(path.toFile());
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    private static void onLaunch() {
+        if (!isValidName(currentUsername)) {
+            return;
+        }
+        int width = 1280;
+        int height = 720;
+        if (resolutionToggle.isSelected()) {
+            try {
+                width = Integer.parseInt(widthField.getText().trim());
+                height = Integer.parseInt(heightField.getText().trim());
+            } catch (NumberFormatException e) {
+                width = 0;
+            }
+            if (width < 320 || height < 240 || width > 7680 || height > 4320) {
+                JOptionPane.showMessageDialog(frame, "Çözünürlük geçersiz. Örnek: 1280 x 720", "Hata", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+        }
+        prepareSpecialServerForLaunch();
+        writeUsername(currentUsername);
+        writeModel();
+        saveProps();
+        gameRunning = true;
+        updateLaunchEnabled();
+        statusLabel.setText("Hazırlanıyor...");
+        final int useWidth = width;
+        final int useHeight = height;
+        Thread thread = new Thread(() -> {
+            try {
+                if (specialServerVisible && specialServerModded && !specialServerMods.isEmpty()) {
+                    try {
+                        downloadSpecialServerRequirements(message -> SwingUtilities.invokeLater(() -> {
+                            if (statusLabel != null) {
+                                statusLabel.setText(message);
+                            }
+                        }));
+                    } catch (Exception reqEx) {
+                        throw new IOException("Sunucu gereksinimleri indirilemedi: " + reqEx.getMessage(), reqEx);
+                    }
+                    SwingUtilities.invokeLater(() -> {
+                        scanMods();
+                        updateSpecialServerStateLabel();
+                    });
+                }
+                Process process = startGame(useWidth, useHeight, resolutionToggle.isSelected());
+                SwingUtilities.invokeLater(() -> {
+                    statusLabel.setText("Oyun çalışıyor...");
+                    launcherPanel.stopAnimation();
+                    frame.setVisible(false);
+                });
+                process.onExit().whenComplete((finished, error) -> SwingUtilities.invokeLater(() -> {
+                    frame.setVisible(true);
+                    launcherPanel.startAnimation();
+                    gameRunning = false;
+                    updateLaunchEnabled();
+                    int code = finished != null ? finished.exitValue() : -1;
+                    statusLabel.setText("Oyun kapandı (çıkış kodu " + code + ")");
+                    if (code != 0) {
+                        JOptionPane.showMessageDialog(
+                            frame,
+                            "Oyun hata koduyla kapandı: " + code + "\nGünlük: " + logFile,
+                            "Hata",
+                            JOptionPane.ERROR_MESSAGE
+                        );
+                    }
+                }));
+            } catch (Exception ex) {
+                SwingUtilities.invokeLater(() -> {
+                    gameRunning = false;
+                    updateLaunchEnabled();
+                    statusLabel.setText("Başlatılamadı");
+                    JOptionPane.showMessageDialog(frame, "Başlatılamadı: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+                });
+            }
+        }, "Judycraft-Launch");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static Process startGame() throws Exception {
+        int width = 1280;
+        int height = 720;
+        boolean custom = "true".equalsIgnoreCase(props.getProperty("customResolution", "false"));
+        if (custom) {
+            try {
+                width = Integer.parseInt(props.getProperty("width", "1280").trim());
+                height = Integer.parseInt(props.getProperty("height", "720").trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return startGame(width, height, custom);
+    }
+
+    private static Process startGame(int width, int height, boolean customResolution) throws Exception {
+        Path overlayJar = root.resolve("build").resolve("libs").resolve("judycraft-26.1.jar");
+        if (!Files.isRegularFile(overlayJar)) {
+            throw new IOException("Oyun derlenmemiş. Önce 'gradlew.bat build' çalıştır.\nEksik: " + overlayJar);
+        }
+        Path originalJar = root.resolve("26.1").resolve("26.1.jar");
+        if (!Files.isRegularFile(originalJar)) {
+            throw new IOException("Oyun jar'ı bulunamadı: " + originalJar);
+        }
+        Path workDir = runDir.resolve(".launcher");
+        Files.createDirectories(workDir);
+        Path unsignedJar = workDir.resolve("26.1-unsigned.jar");
+        ensureUnsignedJar(originalJar, overlayJar, unsignedJar);
+        Path nativesDir = workDir.resolve("natives");
+        extractNatives(nativesDir);
+
+        Path gameDir = activeGameDir();
+        Files.createDirectories(gameDir);
+        Files.createDirectories(gameDir.resolve("mods"));
+        syncSpecialServerToProfiles();
+        Path sourceSkin = skinFile();
+        Path targetSkin = gameDir.resolve("skins").resolve("local.png");
+        if (Files.isRegularFile(sourceSkin)) {
+            Files.createDirectories(targetSkin.getParent());
+            if (!sourceSkin.toAbsolutePath().normalize().equals(targetSkin.toAbsolutePath().normalize())) {
+                Files.copy(sourceSkin, targetSkin, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } else {
+            Files.deleteIfExists(targetSkin);
+        }
+        Files.writeString(gameDir.resolve("skin_model.txt"), slimModel ? "SLIM" : "WIDE", StandardCharsets.UTF_8);
+
+        String json = Files.readString(root.resolve("26.1").resolve("26.1.json"), StandardCharsets.UTF_8);
+        String mainClass = "net.minecraft.client.main.Main";
+        String versionName = "26.1";
+        List<String> classpath = new ArrayList<>();
+        classpath.add(overlayJar.toString());
+        if (fabricEnabled) {
+            ensureFabricLibraries();
+            mainClass = fabricProfileValue("mainClass", "net.fabricmc.loader.impl.launch.knot.KnotClient");
+            versionName = fabricProfileValue("id", "fabric-loader-0.20.1-26.1");
+            Path fabDir = fabricLibrariesDir();
+            if (Files.isDirectory(fabDir)) {
+                try (Stream<Path> stream = Files.walk(fabDir)) {
+                    stream.filter(p -> Files.isRegularFile(p) && p.toString().toLowerCase().endsWith(".jar"))
+                        .sorted()
+                        .forEach(p -> classpath.add(p.toString()));
+                }
+            }
+        } else {
+            Matcher mainMatcher = Pattern.compile("\"mainClass\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+            if (mainMatcher.find()) {
+                mainClass = mainMatcher.group(1);
+            }
+        }
+        String assetIndex = "30";
+        Matcher m = Pattern.compile("\"assetIndex\"\\s*:\\s*\\{[^}]*?\"id\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+        if (m.find()) {
+            assetIndex = m.group(1);
+        }
+        if (Files.isDirectory(librariesDir)) {
+            try (Stream<Path> stream = Files.walk(librariesDir)) {
+                stream.filter(p -> Files.isRegularFile(p) && p.toString().toLowerCase().endsWith(".jar"))
+                    .sorted()
+                    .forEach(p -> classpath.add(p.toString()));
+            }
+        }
+        classpath.add(unsignedJar.toString());
+        Files.createDirectories(activeModsDir());
+
+        String username = isValidName(currentUsername) ? currentUsername : readUsername();
+        try {
+            Files.createDirectories(runDir);
+            Files.writeString(usernameFile(), username, StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+        }
+
+        Path javaExe = Paths.get(System.getProperty("java.home"), "bin", "java.exe");
+        int ram = Math.max(1024, Math.min(32768, ramMb));
+        int minRam = Math.min(1024, ram);
+        List<String> command = new ArrayList<>();
+        command.add(javaExe.toString());
+        command.add("-Xms" + minRam + "M");
+        command.add("-Xmx" + ram + "M");
+        command.add("-XX:+UseG1GC");
+        command.add("--sun-misc-unsafe-memory-access=allow");
+        command.add("--enable-native-access=ALL-UNNAMED");
+        if (fabricEnabled) {
+            command.add("-XX:+UnlockDiagnosticVMOptions");
+            command.add("-XX:-UseBASE64Intrinsics");
+            command.add("-DFabricMcEmu= net.minecraft.client.main.Main ");
+        }
+        command.add("-Djava.library.path=" + nativesDir);
+        command.add("-Djna.tmpdir=" + nativesDir);
+        command.add("-Dorg.lwjgl.system.SharedLibraryExtractPath=" + nativesDir);
+        command.add("-Dio.netty.native.workdir=" + nativesDir);
+        command.add("-Dminecraft.launcher.brand=judycraft");
+        command.add("-Dminecraft.launcher.version=1.0");
+        command.add("-cp");
+        command.add(String.join(File.pathSeparator, classpath));
+        command.add(mainClass);
+        command.add("--username");
+        command.add(username);
+        command.add("--version");
+        command.add(versionName);
+        command.add("--gameDir");
+        command.add(gameDir.toString());
+        command.add("--assetsDir");
+        command.add(assetsDir.toString());
+        command.add("--assetIndex");
+        command.add(assetIndex);
+        command.add("--accessToken");
+        command.add("0");
+        command.add("--clientId");
+        command.add("");
+        command.add("--xuid");
+        command.add("");
+        command.add("--versionType");
+        command.add("release");
+        if (customResolution) {
+            command.add("--width");
+            command.add(String.valueOf(width));
+            command.add("--height");
+            command.add(String.valueOf(height));
+        }
+
+        Files.createDirectories(runDir);
+        Files.createDirectories(logFile.getParent());
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.directory(gameDir.toFile());
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(logFile.toFile());
+        return builder.start();
+    }
+
+    private static void ensureUnsignedJar(Path originalJar, Path overlayJar, Path unsignedJar) throws IOException {
+        String stamp = "o:" + Files.getLastModifiedTime(overlayJar).toMillis() + ":" + Files.size(overlayJar)
+            + ":g:" + Files.getLastModifiedTime(originalJar).toMillis() + ":" + Files.size(originalJar);
+        if (Files.isRegularFile(unsignedJar)) {
+            try (ZipFile existing = new ZipFile(unsignedJar.toFile())) {
+                ZipEntry marker = existing.getEntry("META-INF/judycraft-overlay.txt");
+                if (marker != null) {
+                    try (InputStream in = existing.getInputStream(marker)) {
+                        if (stamp.equals(new String(in.readAllBytes(), StandardCharsets.UTF_8).trim())) {
+                            return;
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        Map<String, byte[]> overlayEntries = new LinkedHashMap<>();
+        try (ZipFile overlayZip = new ZipFile(overlayJar.toFile())) {
+            Enumeration<? extends ZipEntry> entries = overlayZip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (entry.isDirectory() || name.startsWith("META-INF/")) {
+                    continue;
+                }
+                try (InputStream in = overlayZip.getInputStream(entry)) {
+                    overlayEntries.put(name, in.readAllBytes());
+                }
+            }
+        }
+        Files.createDirectories(unsignedJar.getParent());
+        try (ZipFile zip = new ZipFile(originalJar.toFile());
+             OutputStream out = Files.newOutputStream(unsignedJar);
+             ZipOutputStream zout = new ZipOutputStream(out)) {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (overlayEntries.containsKey(name)) {
+                    continue;
+                }
+                if (name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA"))) {
+                    continue;
+                }
+                if (name.equals("META-INF/judycraft-overlay.txt")) {
+                    continue;
+                }
+                zout.putNextEntry(new ZipEntry(name));
+                if (!entry.isDirectory()) {
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        in.transferTo(zout);
+                    }
+                }
+                zout.closeEntry();
+            }
+            for (Map.Entry<String, byte[]> overlay : overlayEntries.entrySet()) {
+                zout.putNextEntry(new ZipEntry(overlay.getKey()));
+                zout.write(overlay.getValue());
+                zout.closeEntry();
+            }
+            zout.putNextEntry(new ZipEntry("META-INF/judycraft-overlay.txt"));
+            zout.write(stamp.getBytes(StandardCharsets.UTF_8));
+            zout.closeEntry();
+        }
+    }
+
+    private static void extractNatives(Path nativesDir) throws IOException {
+        Files.createDirectories(nativesDir);
+        if (!Files.isDirectory(librariesDir)) {
+            return;
+        }
+        List<Path> nativeJars;
+        try (Stream<Path> stream = Files.walk(librariesDir)) {
+            nativeJars = stream
+                .filter(p -> Files.isRegularFile(p))
+                .filter(p -> {
+                    String name = p.getFileName().toString();
+                    return name.contains("natives-windows")
+                        && !name.contains("arm64")
+                        && !name.contains("x86")
+                        && name.endsWith(".jar");
+                })
+                .sorted(Comparator.comparing(Path::toString))
+                .toList();
+        }
+        for (Path jar : nativeJars) {
+            try (ZipFile zip = new ZipFile(jar.toFile())) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    String name = entry.getName();
+                    if (!name.toLowerCase().endsWith(".dll")) {
+                        continue;
+                    }
+                    Path target = nativesDir.resolve(Paths.get(name).getFileName().toString());
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            }
+        }
+    }
+
+    private static class LauncherPanel extends JPanel {
+        private final List<BufferedImage> backgrounds = new ArrayList<>();
+        private final Timer timer;
+        private long startNanos = System.nanoTime();
+
+        LauncherPanel() {
+            setOpaque(true);
+            Path bgDir = root.resolve("assets-26.1").resolve("minecraft").resolve("textures").resolve("gui").resolve("title").resolve("background");
+            for (int i = 0; i < 4; i++) {
+                try {
+                    Path path = bgDir.resolve("panorama_" + i + ".png");
+                    if (Files.isRegularFile(path)) {
+                        BufferedImage image = ImageIO.read(path.toFile());
+                        if (image != null) {
+                            backgrounds.add(image);
+                        }
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+            timer = new Timer(50, e -> repaint());
+        }
+
+        void startAnimation() {
+            startNanos = System.nanoTime();
+            if (!timer.isRunning()) {
+                timer.start();
+            }
+        }
+
+        void stopAnimation() {
+            timer.stop();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            int w = getWidth();
+            int h = getHeight();
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            if (backgrounds.isEmpty()) {
+                g2.setPaint(new GradientPaint(0, 0, new Color(18, 25, 36), w, h, new Color(8, 11, 16)));
+                g2.fillRect(0, 0, w, h);
+            } else {
+                long elapsed = (System.nanoTime() - startNanos) / 1_000_000L;
+                long cycle = 14000L;
+                int index = (int) (elapsed / cycle) % backgrounds.size();
+                int next = (index + 1) % backgrounds.size();
+                long within = elapsed % cycle;
+                float nextAlpha = within > cycle - 1600L ? (within - (cycle - 1600L)) / 1600.0F : 0.0F;
+                int pan = (int) (Math.sin(elapsed / 16000.0) * 16.0);
+                drawCover(g2, backgrounds.get(index), w, h, pan);
+                if (nextAlpha > 0.0F && backgrounds.size() > 1) {
+                    g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, Math.min(1.0F, nextAlpha)));
+                    drawCover(g2, backgrounds.get(next), w, h, pan);
+                    g2.setComposite(AlphaComposite.SrcOver);
+                }
+            }
+
+            g2.setPaint(new GradientPaint(0, 0, new Color(7, 10, 15, 205), w, h, new Color(7, 10, 15, 95)));
+            g2.fillRect(0, 0, w, h);
+            g2.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 60), 0, h * 0.55F, new Color(0, 0, 0, 130)));
+            g2.fillRect(0, 0, w, h);
+
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            Font titleFont = displayFont(Font.BOLD, 32);
+            g2.setFont(titleFont);
+            g2.setColor(new Color(0, 0, 0, 150));
+            g2.drawString("JUDYCRAFT", 34, 50);
+            g2.setColor(Color.WHITE);
+            g2.drawString("JUDYCRAFT", 32, 48);
+
+            g2.setColor(ACCENT);
+            g2.fillRoundRect(32, 56, 44, 3, 3, 3);
+
+            g2.setFont(uiFont(Font.BOLD, 12));
+            g2.setColor(TEXT_DIM);
+            g2.drawString("26.1  •  Yerel Launcher  •  Çevrimdışı mod", 88, 64);
+
+            g2.setColor(new Color(255, 255, 255, 22));
+            g2.fillRect(28, 110, w - 56, 1);
+            g2.fillRect(28, 552, w - 56, 1);
+            g2.dispose();
+        }
+
+        private void drawCover(Graphics2D g2, BufferedImage image, int w, int h, int pan) {
+            double scale = Math.max(w / (double) image.getWidth(), h / (double) image.getHeight());
+            int dw = (int) Math.ceil(image.getWidth() * scale) + 4;
+            int dh = (int) Math.ceil(image.getHeight() * scale) + 4;
+            int dx = (w - dw) / 2 + pan;
+            int dy = (h - dh) / 2;
+            g2.drawImage(image, dx, dy, dw, dh, null);
+        }
+    }
+
+    private static class CardPanel extends JPanel {
+        private final int radius;
+
+        CardPanel(int radius) {
+            super(null);
+            this.radius = radius;
+            setOpaque(false);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(new Color(14, 17, 23, 192));
+            g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, radius, radius);
+            g2.setColor(new Color(255, 255, 255, 26));
+            g2.setStroke(new BasicStroke(1f));
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, radius, radius);
+            g2.dispose();
+        }
+    }
+
+    private static class HeadPanel extends JPanel {
+        private BufferedImage skin;
+
+        HeadPanel(BufferedImage skin) {
+            this.skin = skin;
+            setOpaque(false);
+        }
+
+        void setSkin(BufferedImage skin) {
+            this.skin = skin;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int size = Math.max(8, Math.min(getWidth(), getHeight()));
+            g2.setColor(new Color(255, 255, 255, 34));
+            g2.fillRoundRect(0, 0, size, size, 8, 8);
+            if (skin != null) {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                drawRegion(g2, skin, 8, 8, 8, 8, 0, 0, size, size);
+                if (skin.getHeight() >= 64 && skin.getWidth() >= 64) {
+                    drawRegion(g2, skin, 40, 8, 8, 8, 0, 0, size, size);
+                }
+            } else {
+                g2.setColor(new Color(70, 78, 92));
+                g2.fillRoundRect(0, 0, size, size, 8, 8);
+            }
+            g2.setColor(new Color(255, 255, 255, 44));
+            g2.drawRoundRect(0, 0, size - 1, size - 1, 8, 8);
+            g2.dispose();
+        }
+    }
+
+    private static class PlayerPreviewPanel extends JPanel {
+        private BufferedImage skin;
+        private boolean slim;
+
+        PlayerPreviewPanel() {
+            setOpaque(false);
+        }
+
+        void setSkin(BufferedImage skin, boolean slim) {
+            this.skin = skin;
+            this.slim = slim;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            g2.setColor(new Color(255, 255, 255, 18));
+            g2.fillRoundRect(0, 0, w, h, 12, 12);
+            g2.setColor(new Color(255, 255, 255, 34));
+            g2.drawRoundRect(0, 0, w - 1, h - 1, 12, 12);
+
+            if (skin != null) {
+                BufferedImage body = buildFrontView(skin, slim);
+                if (body != null) {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                    int scale = Math.max(4, Math.min(w / 16, Math.max(1, (h - 24) / 32)));
+                    int dw = body.getWidth() * scale;
+                    int dh = body.getHeight() * scale;
+                    int dx = (w - dw) / 2;
+                    int dy = Math.max(6, (h - dh) / 2 - 2);
+                    g2.setColor(new Color(0, 0, 0, 70));
+                    g2.fillOval(w / 2 - Math.max(24, dw / 2), dy + dh - 4, Math.max(48, dw), 10);
+                    g2.drawImage(body, dx, dy, dw, dh, null);
+                }
+            } else {
+                g2.setColor(new Color(150, 158, 172));
+                g2.setFont(uiFont(Font.PLAIN, 11));
+                FontMetrics fm = g2.getFontMetrics();
+                String msg = "Önizleme yok";
+                g2.drawString(msg, Math.max(4, (w - fm.stringWidth(msg)) / 2), h / 2);
+            }
+            g2.dispose();
+        }
+
+        private static BufferedImage buildFrontView(BufferedImage skin, boolean slim) {
+            try {
+                BufferedImage canvas = new BufferedImage(16, 32, BufferedImage.TYPE_INT_ARGB);
+                Graphics2D c = canvas.createGraphics();
+                c.setComposite(AlphaComposite.SrcOver);
+                int armW = slim ? 3 : 4;
+                int leftArmX = slim ? 1 : 0;
+                int rightArmX = slim ? 12 : 12;
+                boolean modern = skin.getHeight() >= 64;
+
+                // Bacaklar
+                drawRegion(c, skin, 4, 20, 4, 12, 4, 20, 4, 12);
+                if (modern) {
+                    drawRegion(c, skin, 20, 52, 4, 12, 8, 20, 4, 12);
+                } else {
+                    drawRegion(c, skin, 4, 20, 4, 12, 8, 20, 4, 12);
+                }
+                // Govde
+                drawRegion(c, skin, 20, 20, 8, 12, 4, 8, 8, 12);
+                // Kollar
+                drawRegion(c, skin, 44, 20, armW, 12, leftArmX, 8, armW, 12);
+                if (modern) {
+                    drawRegion(c, skin, 36, 52, armW, 12, rightArmX, 8, armW, 12);
+                } else {
+                    drawRegion(c, skin, 44, 20, armW, 12, rightArmX, 8, armW, 12);
+                }
+                // Kafa ve sapka katmani
+                drawRegion(c, skin, 8, 8, 8, 8, 4, 0, 8, 8);
+                drawRegion(c, skin, 40, 8, 8, 8, 4, 0, 8, 8);
+                c.dispose();
+                return canvas;
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        private static void drawRegion(Graphics2D g, BufferedImage skin, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+            if (sx < 0 || sy < 0 || sx + sw > skin.getWidth() || sy + sh > skin.getHeight()) {
+                return;
+            }
+            g.drawImage(skin, dx, dy, dx + dw, dy + dh, sx, sy, sx + sw, sy + sh, null);
+        }
+    }
+
+    private static void drawRegion(Graphics2D g, BufferedImage skin, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+        if (sx < 0 || sy < 0 || sx + sw > skin.getWidth() || sy + sh > skin.getHeight()) {
+            return;
+        }
+        g.drawImage(skin, dx, dy, dx + dw, dy + dh, sx, sy, sx + sw, sy + sh, null);
+    }
+
+    private static String formatDownloads(long value) {
+        if (value >= 1_000_000L) {
+            return String.format(Locale.ROOT, "%.1fM", value / 1_000_000.0);
+        }
+        if (value >= 1_000L) {
+            return String.format(Locale.ROOT, "%.1fK", value / 1_000.0);
+        }
+        return String.valueOf(value);
+    }
+
+    private static final class MiniJson {
+        private final String s;
+        private int i;
+
+        private MiniJson(String s) {
+            this.s = s;
+        }
+
+        static Object parse(String text) {
+            MiniJson p = new MiniJson(text);
+            p.ws();
+            return p.value();
+        }
+
+        private void ws() {
+            while (i < s.length() && Character.isWhitespace(s.charAt(i))) {
+                i++;
+            }
+        }
+
+        private Object value() {
+            ws();
+            if (i >= s.length()) {
+                throw new IllegalArgumentException("JSON bitti");
+            }
+            char c = s.charAt(i);
+            if (c == '{') {
+                return object();
+            }
+            if (c == '[') {
+                return array();
+            }
+            if (c == '"') {
+                return string();
+            }
+            if (c == 't') {
+                i += 4;
+                return Boolean.TRUE;
+            }
+            if (c == 'f') {
+                i += 5;
+                return Boolean.FALSE;
+            }
+            if (c == 'n') {
+                i += 4;
+                return null;
+            }
+            return number();
+        }
+
+        private Map<String, Object> object() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            i++;
+            ws();
+            if (i < s.length() && s.charAt(i) == '}') {
+                i++;
+                return map;
+            }
+            while (true) {
+                ws();
+                String key = string();
+                ws();
+                if (i >= s.length() || s.charAt(i) != ':') {
+                    throw new IllegalArgumentException("JSON: ':' bekleniyordu");
+                }
+                i++;
+                map.put(key, value());
+                ws();
+                if (i >= s.length()) {
+                    throw new IllegalArgumentException("JSON: '}' bekleniyordu");
+                }
+                char c = s.charAt(i++);
+                if (c == '}') {
+                    break;
+                }
+                if (c != ',') {
+                    throw new IllegalArgumentException("JSON: ',' bekleniyordu");
+                }
+            }
+            return map;
+        }
+
+        private List<Object> array() {
+            List<Object> list = new ArrayList<>();
+            i++;
+            ws();
+            if (i < s.length() && s.charAt(i) == ']') {
+                i++;
+                return list;
+            }
+            while (true) {
+                list.add(value());
+                ws();
+                if (i >= s.length()) {
+                    throw new IllegalArgumentException("JSON: ']' bekleniyordu");
+                }
+                char c = s.charAt(i++);
+                if (c == ']') {
+                    break;
+                }
+                if (c != ',') {
+                    throw new IllegalArgumentException("JSON: ',' bekleniyordu");
+                }
+            }
+            return list;
+        }
+
+        private String string() {
+            if (i >= s.length() || s.charAt(i) != '"') {
+                throw new IllegalArgumentException("JSON: string bekleniyordu");
+            }
+            i++;
+            StringBuilder sb = new StringBuilder();
+            while (i < s.length()) {
+                char c = s.charAt(i++);
+                if (c == '"') {
+                    return sb.toString();
+                }
+                if (c == '\\') {
+                    if (i >= s.length()) {
+                        break;
+                    }
+                    char e = s.charAt(i++);
+                    switch (e) {
+                        case 'n' -> sb.append('\n');
+                        case 'r' -> sb.append('\r');
+                        case 't' -> sb.append('\t');
+                        case 'b' -> sb.append('\b');
+                        case 'f' -> sb.append('\f');
+                        case 'u' -> {
+                            if (i + 4 <= s.length()) {
+                                sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
+                                i += 4;
+                            }
+                        }
+                        default -> sb.append(e);
+                    }
+                } else {
+                    sb.append(c);
+                }
+            }
+            throw new IllegalArgumentException("JSON: string kapanmadı");
+        }
+
+        private Object number() {
+            int start = i;
+            while (i < s.length() && "-+.eE0123456789".indexOf(s.charAt(i)) >= 0) {
+                i++;
+            }
+            String n = s.substring(start, i);
+            if (n.isEmpty()) {
+                throw new IllegalArgumentException("JSON: sayı bekleniyordu");
+            }
+            if (n.contains(".") || n.contains("e") || n.contains("E")) {
+                return Double.parseDouble(n);
+            }
+            return Long.parseLong(n);
+        }
+    }
+
+    private static class SearchHit {
+        final String projectId;
+        final String title;
+        final String description;
+        final String author;
+        final long downloads;
+
+        SearchHit(String projectId, String title, String description, String author, long downloads) {
+            this.projectId = projectId;
+            this.title = title;
+            this.description = description;
+            this.author = author;
+            this.downloads = downloads;
+        }
+    }
+
+    private static class DialogBg extends JPanel {
+        DialogBg() {
+            setOpaque(true);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setPaint(new GradientPaint(0, 0, new Color(19, 25, 36), getWidth(), getHeight(), new Color(8, 11, 16)));
+            g2.fillRect(0, 0, getWidth(), getHeight());
+            g2.dispose();
+        }
+    }
+
+    private static class ModBrowserDialog extends JDialog {
+        private final DarkTextField searchField;
+        private final JLabel dialogStatus;
+        private final JLabel progressLabel;
+        private final ResultsPanel resultsPanel;
+        private final FlatButton searchButton;
+        private final FlatButton downloadButton;
+        private final FlatButton fabricApiButton;
+        private List<SearchHit> hits = new ArrayList<>();
+        private int selectedIndex = -1;
+        private boolean busy = false;
+        private String emptyText = "Mod adını yazıp Ara'ya bas.";
+
+        ModBrowserDialog(JFrame owner) {
+            super(owner, "Mod Ara — Modrinth", true);
+            setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+            DialogBg panel = new DialogBg();
+            panel.setLayout(null);
+            panel.setPreferredSize(new Dimension(640, 530));
+
+            JLabel title = new JLabel("MODRİNTH MOD TARAYICISI");
+            title.setForeground(Color.WHITE);
+            title.setFont(displayFont(Font.BOLD, 17));
+            title.setBounds(24, 18, 420, 24);
+            panel.add(title);
+
+            JLabel sub = new JLabel("26.1 • Fabric uyumlu modları ara, seç ve tek tıkla indir");
+            sub.setForeground(TEXT_DIM);
+            sub.setFont(uiFont(Font.PLAIN, 11));
+            sub.setBounds(24, 44, 520, 16);
+            panel.add(sub);
+
+            searchField = new DarkTextField("");
+            searchField.setHorizontalAlignment(JTextField.LEFT);
+            searchField.setFont(uiFont(Font.PLAIN, 13));
+            searchField.setBounds(24, 68, 438, 36);
+            searchField.addActionListener(e -> doSearch());
+            panel.add(searchField);
+
+            searchButton = new FlatButton("Ara", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 8);
+            searchButton.setFont(uiFont(Font.BOLD, 13));
+            searchButton.setBounds(470, 68, 146, 36);
+            searchButton.addActionListener(e -> doSearch());
+            panel.add(searchButton);
+
+            dialogStatus = new JLabel("Bir mod adı yaz (ör. sodium, lithium, iris)");
+            dialogStatus.setForeground(TEXT_DIM);
+            dialogStatus.setFont(uiFont(Font.PLAIN, 11));
+            dialogStatus.setBounds(24, 114, 592, 16);
+            panel.add(dialogStatus);
+
+            resultsPanel = new ResultsPanel();
+            JScrollPane scroll = new JScrollPane(resultsPanel, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+            scroll.setBounds(24, 138, 592, 268);
+            scroll.setOpaque(false);
+            scroll.setBorder(BorderFactory.createEmptyBorder());
+            scroll.getViewport().setOpaque(false);
+            scroll.getViewport().setBackground(new Color(0, 0, 0, 0));
+            scroll.getVerticalScrollBar().setUnitIncrement(58);
+            scroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
+            panel.add(scroll);
+
+            progressLabel = new JLabel(" ");
+            progressLabel.setForeground(new Color(160, 200, 172));
+            progressLabel.setFont(uiFont(Font.PLAIN, 11));
+            progressLabel.setBounds(24, 416, 592, 18);
+            panel.add(progressLabel);
+
+            downloadButton = new FlatButton("Seçili Modu İndir", new Color(72, 172, 92), new Color(88, 196, 110), new Color(54, 138, 72), Color.WHITE, 10);
+            downloadButton.setFont(uiFont(Font.BOLD, 13));
+            downloadButton.setBounds(24, 464, 186, 42);
+            downloadButton.addActionListener(e -> downloadSelected());
+            panel.add(downloadButton);
+
+            fabricApiButton = new FlatButton("Fabric API Kur", new Color(44, 86, 128), new Color(56, 104, 152), new Color(35, 68, 102), Color.WHITE, 10);
+            fabricApiButton.setFont(uiFont(Font.BOLD, 13));
+            fabricApiButton.setBounds(220, 464, 150, 42);
+            fabricApiButton.setToolTipText("Fabric API'yi indirir (çoğu mod için gerekli)");
+            fabricApiButton.addActionListener(e -> installFabricApi());
+            panel.add(fabricApiButton);
+
+            FlatButton closeButton = new FlatButton("Kapat", new Color(34, 38, 48, 235), new Color(47, 53, 66, 245), new Color(26, 29, 36, 245), Color.WHITE, 10);
+            closeButton.setFont(uiFont(Font.BOLD, 13));
+            closeButton.setBounds(456, 464, 160, 42);
+            closeButton.addActionListener(e -> dispose());
+            panel.add(closeButton);
+
+            setContentPane(panel);
+            pack();
+            setResizable(false);
+            setLocationRelativeTo(owner);
+            updateButtons();
+            SwingUtilities.invokeLater(searchField::requestFocusInWindow);
+        }
+
+        private void updateButtons() {
+            downloadButton.setEnabled(!busy && selectedIndex >= 0 && selectedIndex < hits.size());
+            fabricApiButton.setEnabled(!busy);
+            searchButton.setEnabled(!busy);
+        }
+
+        private void setBusy(boolean value) {
+            busy = value;
+            updateButtons();
+        }
+
+        private void doSearch() {
+            if (busy) {
+                return;
+            }
+            String query = searchField.getText().trim();
+            if (query.isEmpty()) {
+                dialogStatus.setText("Bir mod adı yaz (ör. sodium, lithium, iris)");
+                return;
+            }
+            setBusy(true);
+            dialogStatus.setText("Aranıyor...");
+            progressLabel.setText(" ");
+            new Thread(() -> {
+                try {
+                    String q = URLEncoder.encode(query, StandardCharsets.UTF_8).replace("+", "%20");
+                    String facets = "%5B%5B%22versions%3A26.1%22%5D%2C%5B%22project_type%3Amod%22%5D%2C%5B%22categories%3Afabric%22%5D%5D";
+                    String json = httpGet(MODRINTH_API + "/search?query=" + q + "&facets=" + facets + "&limit=20&index=relevance");
+                    Map<String, Object> root = asMap(MiniJson.parse(json));
+                    List<SearchHit> found = new ArrayList<>();
+                    long totalHits = 0;
+                    if (root != null) {
+                        totalHits = num(root, "total_hits");
+                        for (Object o : asList(root.get("hits"))) {
+                            Map<String, Object> hit = asMap(o);
+                            if (hit == null) {
+                                continue;
+                            }
+                            String projectId = str(hit, "project_id", "");
+                            if (projectId.isEmpty()) {
+                                continue;
+                            }
+                            found.add(new SearchHit(
+                                projectId,
+                                str(hit, "title", "?"),
+                                str(hit, "description", "").replace('\n', ' '),
+                                str(hit, "author", ""),
+                                num(hit, "downloads")
+                            ));
+                        }
+                    }
+                    final long total = totalHits;
+                    SwingUtilities.invokeLater(() -> {
+                        hits = found;
+                        selectedIndex = found.isEmpty() ? -1 : 0;
+                        emptyText = found.isEmpty() ? "Sonuç bulunamadı. Farklı bir ad dene." : "";
+                        resultsPanel.updateHits(hits);
+                        dialogStatus.setText(total + " sonuç • " + found.size() + " gösteriliyor");
+                        setBusy(false);
+                    });
+                } catch (Throwable ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        dialogStatus.setText("Arama başarısız");
+                        progressLabel.setText("Hata: " + ex.getMessage());
+                        setBusy(false);
+                    });
+                }
+            }, "Judycraft-ModSearch").start();
+        }
+
+        private void downloadSelected() {
+            if (busy || selectedIndex < 0 || selectedIndex >= hits.size()) {
+                return;
+            }
+            final SearchHit hit = hits.get(selectedIndex);
+            setBusy(true);
+            progressLabel.setText("Hazırlanıyor...");
+            new Thread(() -> {
+                try {
+                    Map<String, Path> files = installedProjectFiles();
+                    Set<String> projects = new HashSet<>(files.keySet());
+                    projects.remove(hit.projectId);
+                    int count = installProject(hit.projectId, projects, files, 0, message -> SwingUtilities.invokeLater(() -> progressLabel.setText(message)));
+                    SwingUtilities.invokeLater(() -> {
+                        scanMods();
+                        statusLabel.setText("Mod indirildi: " + hit.title);
+                        progressLabel.setText(hit.title + " indirildi" + (count > 1 ? " (+" + (count - 1) + " bağımlılık)" : ""));
+                        setBusy(false);
+                    });
+                } catch (Throwable ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        progressLabel.setText("İndirilemedi: " + ex.getMessage());
+                        setBusy(false);
+                        JOptionPane.showMessageDialog(this, "Mod indirilemedi: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+                    });
+                }
+            }, "Judycraft-ModInstall").start();
+        }
+
+        private void installFabricApi() {
+            if (busy) {
+                return;
+            }
+            setBusy(true);
+            progressLabel.setText("Fabric API kontrol ediliyor...");
+            new Thread(() -> {
+                try {
+                    Map<String, Path> files = installedProjectFiles();
+                    Set<String> projects = new HashSet<>(files.keySet());
+                    boolean already = projects.contains(FABRIC_API_PROJECT_ID);
+                    int count = 0;
+                    if (!already) {
+                        count = installProject(FABRIC_API_PROJECT_ID, projects, files, 0, message -> SwingUtilities.invokeLater(() -> progressLabel.setText(message)));
+                    }
+                    final int installed = count;
+                    SwingUtilities.invokeLater(() -> {
+                        scanMods();
+                        String message = installed == 0 ? "Fabric API zaten kurulu" : "Fabric API kuruldu";
+                        progressLabel.setText(message);
+                        statusLabel.setText(message);
+                        setBusy(false);
+                    });
+                } catch (Throwable ex) {
+                    SwingUtilities.invokeLater(() -> {
+                        progressLabel.setText("Fabric API indirilemedi: " + ex.getMessage());
+                        setBusy(false);
+                        JOptionPane.showMessageDialog(this, "Fabric API indirilemedi: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
+                    });
+                }
+            }, "Judycraft-FabricAPI").start();
+        }
+
+        private class ResultsPanel extends JPanel {
+            private static final int ROW_HEIGHT = 58;
+
+            ResultsPanel() {
+                setOpaque(false);
+                setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                addMouseListener(new MouseAdapter() {
+                    @Override
+                    public void mouseClicked(MouseEvent e) {
+                        int row = e.getY() / ROW_HEIGHT;
+                        if (row >= 0 && row < hits.size()) {
+                            selectedIndex = row;
+                            repaint();
+                            updateButtons();
+                            if (e.getClickCount() == 2) {
+                                downloadSelected();
+                            }
+                        }
+                    }
+                });
+            }
+
+            void updateHits(List<SearchHit> newHits) {
+                setPreferredSize(new Dimension(560, Math.max(120, newHits.size() * ROW_HEIGHT)));
+                revalidate();
+                repaint();
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                int w = getWidth();
+                if (hits.isEmpty()) {
+                    g2.setFont(uiFont(Font.PLAIN, 12));
+                    g2.setColor(new Color(160, 169, 184));
+                    g2.drawString(emptyText, 10, 34);
+                    g2.dispose();
+                    return;
+                }
+                for (int i = 0; i < hits.size(); i++) {
+                    SearchHit hit = hits.get(i);
+                    int y = i * ROW_HEIGHT;
+                    boolean selected = i == selectedIndex;
+                    g2.setColor(selected ? new Color(34, 58, 42, 245) : new Color(255, 255, 255, 14));
+                    g2.fillRoundRect(2, y + 2, w - 4, ROW_HEIGHT - 4, 10, 10);
+                    g2.setColor(selected ? new Color(88, 190, 108, 170) : new Color(255, 255, 255, 18));
+                    g2.drawRoundRect(2, y + 2, w - 5, ROW_HEIGHT - 5, 10, 10);
+
+                    g2.setFont(uiFont(Font.PLAIN, 10));
+                    FontMetrics fmMeta = g2.getFontMetrics();
+                    String meta = (hit.author.isEmpty() ? "" : hit.author + " • ") + formatDownloads(hit.downloads) + " indirme";
+                    int metaX = w - 14 - fmMeta.stringWidth(meta);
+                    g2.setColor(selected ? new Color(174, 220, 184) : new Color(150, 160, 176));
+                    g2.drawString(meta, metaX, y + 20);
+
+                    g2.setFont(uiFont(Font.BOLD, 13));
+                    FontMetrics fmTitle = g2.getFontMetrics();
+                    g2.setColor(Color.WHITE);
+                    Shape oldClip = g2.getClip();
+                    g2.clipRect(14, y, Math.max(0, metaX - 24), ROW_HEIGHT);
+                    g2.drawString(hit.title, 14, y + 21);
+                    g2.setClip(oldClip);
+
+                    g2.setFont(uiFont(Font.PLAIN, 11));
+                    g2.setColor(selected ? new Color(208, 224, 214) : new Color(166, 175, 190));
+                    g2.clipRect(14, y, w - 28, ROW_HEIGHT);
+                    g2.drawString(hit.description, 14, y + 41);
+                    g2.setClip(oldClip);
+                }
+                g2.dispose();
+            }
+        }
+    }
+
+    private static class ModEntry {
+        final Path file;
+        final String fileName;
+        final String displayName;
+        final String version;
+        final boolean enabled;
+
+        ModEntry(Path file, String fileName, String displayName, String version, boolean enabled) {
+            this.file = file;
+            this.fileName = fileName;
+            this.displayName = displayName;
+            this.version = version;
+            this.enabled = enabled;
+        }
+    }
+
+    private static class ModListPanel extends JPanel {
+        private static final int ROW_HEIGHT = 42;
+        private List<ModEntry> entries = new ArrayList<>();
+
+        ModListPanel() {
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    toggleMod(e.getY() / ROW_HEIGHT);
+                }
+            });
+        }
+
+        void updateEntries(List<ModEntry> entries) {
+            this.entries = new ArrayList<>(entries);
+            setPreferredSize(new Dimension(760, Math.max(294, this.entries.size() * ROW_HEIGHT)));
+            revalidate();
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = getWidth();
+            if (entries.isEmpty()) {
+                g2.setFont(uiFont(Font.PLAIN, 12));
+                g2.setColor(new Color(160, 169, 184));
+                g2.drawString("Henüz mod yok. 'Mod Ara / İndir...' ile mod indir veya .jar dosyalarını mods klasörüne at.", 12, 34);
+                g2.dispose();
+                return;
+            }
+            for (int i = 0; i < entries.size(); i++) {
+                ModEntry entry = entries.get(i);
+                int y = i * ROW_HEIGHT;
+                g2.setColor(new Color(255, 255, 255, 16));
+                g2.fillRoundRect(2, y + 3, w - 4, ROW_HEIGHT - 6, 8, 8);
+
+                int box = 16;
+                int bx = 14;
+                int by = y + (ROW_HEIGHT - box) / 2;
+                g2.setColor(entry.enabled ? ACCENT : new Color(20, 23, 30));
+                g2.fillRoundRect(bx, by, box, box, 4, 4);
+                g2.setColor(entry.enabled ? new Color(30, 90, 45) : new Color(120, 128, 142));
+                g2.drawRoundRect(bx, by, box, box, 4, 4);
+                if (entry.enabled) {
+                    g2.setColor(Color.WHITE);
+                    g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                    g2.drawLine(bx + 4, by + 8, bx + 7, by + 11);
+                    g2.drawLine(bx + 7, by + 11, bx + 12, by + 5);
+                }
+
+                String label = entry.displayName;
+                if (entry.version != null && !entry.version.isEmpty() && !entry.version.contains("${")) {
+                    label += " " + entry.version;
+                }
+                g2.setFont(uiFont(Font.BOLD, 13));
+                FontMetrics fmName = g2.getFontMetrics();
+                int textX = 40;
+                int textY = y + (ROW_HEIGHT - fmName.getHeight()) / 2 + fmName.getAscent();
+
+                g2.setFont(uiFont(Font.PLAIN, 11));
+                FontMetrics fmFile = g2.getFontMetrics();
+                int fileX = w - 14 - fmFile.stringWidth(entry.fileName);
+                g2.setColor(entry.enabled ? new Color(160, 170, 186) : new Color(116, 122, 136));
+                g2.drawString(entry.fileName, fileX, textY);
+
+                g2.setFont(uiFont(Font.BOLD, 13));
+                Shape oldClip = g2.getClip();
+                g2.clipRect(textX, y, Math.max(0, fileX - textX - 12), ROW_HEIGHT);
+                g2.setColor(entry.enabled ? Color.WHITE : new Color(150, 158, 172));
+                g2.drawString(label, textX, textY);
+                g2.setClip(oldClip);
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class ProfileListPanel extends JPanel {
+        private static final int ROW_HEIGHT = 64;
+        private List<Profile> items = new ArrayList<>();
+        private Map<String, Integer> modCounts = new LinkedHashMap<>();
+
+        ProfileListPanel() {
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    int row = e.getY() / ROW_HEIGHT;
+                    if (row >= 0 && row < items.size()) {
+                        Profile picked = items.get(row);
+                        if (!picked.id.equals(activeProfileId)) {
+                            switchProfile(picked.id);
+                            refresh();
+                        }
+                    }
+                }
+            });
+        }
+
+        void refresh() {
+            items = new ArrayList<>();
+            modCounts = new LinkedHashMap<>();
+            for (String id : profileOrder) {
+                Profile p = profiles.get(id);
+                if (p == null) {
+                    continue;
+                }
+                items.add(p);
+                modCounts.put(p.id, countEnabledMods(root.resolve(p.dir).resolve("mods")));
+            }
+            setPreferredSize(new Dimension(760, Math.max(254, items.size() * ROW_HEIGHT)));
+            revalidate();
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = getWidth();
+            for (int i = 0; i < items.size(); i++) {
+                Profile p = items.get(i);
+                int y = i * ROW_HEIGHT;
+                boolean active = p.id.equals(activeProfileId);
+                g2.setColor(active ? new Color(52, 108, 68, 200) : new Color(255, 255, 255, 16));
+                g2.fillRoundRect(4, y + 3, w - 8, ROW_HEIGHT - 6, 12, 12);
+                g2.setColor(active ? new Color(120, 214, 140, 120) : new Color(255, 255, 255, 26));
+                g2.setStroke(new BasicStroke(1f));
+                g2.drawRoundRect(4, y + 3, w - 9, ROW_HEIGHT - 7, 12, 12);
+
+                int cx = 22;
+                int cy = y + 16;
+                int d = 32;
+                g2.setColor(active ? new Color(58, 140, 82) : new Color(64, 86, 116));
+                g2.fillOval(cx, cy, d, d);
+                String letter = p.name.isEmpty() ? "?" : p.name.substring(0, 1).toUpperCase(Locale.ROOT);
+                g2.setFont(uiFont(Font.BOLD, 14));
+                FontMetrics fl = g2.getFontMetrics();
+                g2.setColor(Color.WHITE);
+                g2.drawString(letter, cx + (d - fl.stringWidth(letter)) / 2, cy + (d - fl.getHeight()) / 2 + fl.getAscent());
+
+                g2.setFont(uiFont(Font.BOLD, 14));
+                g2.setColor(Color.WHITE);
+                g2.drawString(p.name, 68, y + 26);
+
+                g2.setFont(uiFont(Font.PLAIN, 11));
+                g2.setColor(new Color(158, 168, 184));
+                String detail = p.dir + "  •  " + (p.fabric ? "Fabric" : "Vanilla") + "  •  " + modCounts.getOrDefault(p.id, 0) + " mod";
+                g2.drawString(detail, 68, y + 47);
+
+                g2.setFont(uiFont(Font.BOLD, 11));
+                if (active) {
+                    String badge = "AKTİF";
+                    FontMetrics fb = g2.getFontMetrics();
+                    int bw = fb.stringWidth(badge) + 20;
+                    int bx = w - 26 - bw;
+                    int by = y + 20;
+                    g2.setColor(new Color(58, 140, 82));
+                    g2.fillRoundRect(bx, by, bw, 22, 11, 11);
+                    g2.setColor(Color.WHITE);
+                    g2.drawString(badge, bx + 10, by + 15);
+                } else {
+                    String tip = "Seçmek için tıkla";
+                    FontMetrics fb = g2.getFontMetrics();
+                    g2.setColor(new Color(140, 150, 166));
+                    g2.drawString(tip, w - 28 - fb.stringWidth(tip), y + 36);
+                }
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class NavTab extends JButton {
+        private boolean active;
+        private boolean hovered;
+
+        NavTab(String text) {
+            super(text);
+            setFont(uiFont(Font.BOLD, 14));
+            setForeground(TEXT_DIM);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setBorder(BorderFactory.createEmptyBorder());
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hovered = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hovered = false;
+                    repaint();
+                }
+            });
+        }
+
+        void setActive(boolean value) {
+            this.active = value;
+            setForeground(value ? Color.WHITE : TEXT_DIM);
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            if (hovered && !active) {
+                g2.setColor(new Color(255, 255, 255, 18));
+                g2.fillRoundRect(2, 2, w - 4, h - 8, 6, 6);
+            }
+            g2.setFont(getFont());
+            FontMetrics fm = g2.getFontMetrics();
+            String text = getText();
+            int tx = (w - fm.stringWidth(text)) / 2;
+            int ty = (h - 6 - fm.getHeight()) / 2 + fm.getAscent();
+            g2.setColor(active ? Color.WHITE : (hovered ? new Color(214, 222, 234) : TEXT_DIM));
+            g2.drawString(text, tx, ty);
+            if (active) {
+                g2.setColor(ACCENT);
+                int uw = Math.min(w - 12, fm.stringWidth(text) + 10);
+                g2.fillRoundRect((w - uw) / 2, h - 4, uw, 3, 3, 3);
+            }
+            g2.dispose();
+        }
+    }
+
+    private static class FlatButton extends JButton {
+        private final Color normal;
+        private final Color hover;
+        private final Color pressed;
+        private final int radius;
+        private boolean hovered;
+
+        FlatButton(String text, Color normal, Color hover, Color pressed, Color foreground, int radius) {
+            super(text);
+            this.normal = normal;
+            this.hover = hover;
+            this.pressed = pressed;
+            this.radius = radius;
+            setForeground(foreground);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hovered = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hovered = false;
+                    repaint();
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            Color fill;
+            if (!isEnabled()) {
+                fill = new Color(52, 57, 66, 220);
+            } else if (getModel().isPressed()) {
+                fill = pressed;
+            } else if (hovered) {
+                fill = hover;
+            } else {
+                fill = normal;
+            }
+            g2.setColor(fill);
+            g2.fillRoundRect(0, 0, w, h, radius, radius);
+            g2.setColor(new Color(255, 255, 255, 36));
+            g2.setStroke(new BasicStroke(1f));
+            g2.drawRoundRect(0, 0, w - 1, h - 1, radius, radius);
+            g2.setFont(getFont());
+            FontMetrics fm = g2.getFontMetrics();
+            String text = getText();
+            int tx = (w - fm.stringWidth(text)) / 2;
+            int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
+            g2.setColor(isEnabled() ? getForeground() : new Color(150, 154, 162));
+            g2.drawString(text, tx, ty);
+            g2.dispose();
+        }
+    }
+
+    private static class ToggleButton extends JToggleButton {
+        private boolean hovered;
+
+        ToggleButton(String text) {
+            super(text);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    hovered = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    hovered = false;
+                    repaint();
+                }
+            });
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            g2.setColor(isSelected() ? new Color(36, 58, 44, 235) : (hovered ? new Color(47, 53, 66, 240) : new Color(34, 38, 48, 225)));
+            g2.fillRoundRect(0, 0, w, h, 8, 8);
+            g2.setColor(isSelected() ? new Color(88, 190, 108, 150) : new Color(255, 255, 255, 28));
+            g2.setStroke(new BasicStroke(1f));
+            g2.drawRoundRect(0, 0, w - 1, h - 1, 8, 8);
+
+            int box = 15;
+            int bx = 9;
+            int by = (h - box) / 2;
+            g2.setColor(isSelected() ? ACCENT : new Color(20, 23, 30));
+            g2.fillRoundRect(bx, by, box, box, 4, 4);
+            g2.setColor(isSelected() ? new Color(30, 90, 45) : new Color(120, 128, 142));
+            g2.drawRoundRect(bx, by, box, box, 4, 4);
+            if (isSelected()) {
+                g2.setColor(Color.WHITE);
+                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawLine(bx + 3, by + 8, bx + 6, by + 11);
+                g2.drawLine(bx + 6, by + 11, bx + 12, by + 4);
+            }
+
+            g2.setFont(getFont());
+            FontMetrics fm = g2.getFontMetrics();
+            g2.setColor(getForeground());
+            g2.drawString(getText(), 32, (h - fm.getHeight()) / 2 + fm.getAscent());
+            g2.dispose();
+        }
+    }
+
+    private static class DarkTextField extends JTextField {
+        DarkTextField(String text) {
+            super(text);
+            setOpaque(false);
+            setForeground(Color.WHITE);
+            setCaretColor(Color.WHITE);
+            setSelectionColor(new Color(64, 140, 84));
+            setSelectedTextColor(Color.WHITE);
+            setDisabledTextColor(new Color(120, 126, 136));
+            setHorizontalAlignment(JTextField.CENTER);
+            setFont(uiFont(Font.PLAIN, 13));
+            setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(isEnabled() ? new Color(30, 34, 42, 235) : new Color(22, 24, 29, 190));
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+            g2.setColor(isEnabled() ? new Color(74, 81, 96, 220) : new Color(48, 52, 60, 180));
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    }
+}

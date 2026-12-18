@@ -1,0 +1,26 @@
+# Buyuk/yerel dosyalar ve derleme ciktilari
+.gradle/
+build/
+26.1/
+26.1-src/
+assets/
+assets-26.1/
+fabric-libraries/
+libraries/
+libraries-extracted/
+libraries-src/
+tools/
+logs/
+run/
+profiles/
+
+# Sunucu klasoru: sadece gerekli dosyalar izlenir
+server/*
+!server/judycraft-requirements.properties
+!server/sunucu-bilgileri.ornek.properties
+!server/start.bat
+!server/start-vanilla.bat
+
+# Oyun ici cache ve gecici dosyalar
+server/judycraft-server-info.properties
+*.log

@@ -1,0 +1,204 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'java'
+}
+
+group = 'net.minecraft'
+version = '26.1'
+
+def versionJson = new File(projectDir, '26.1/26.1.json')
+def versionData = new JsonSlurper().parse(versionJson)
+def librariesDir = new File(projectDir, 'libraries')
+def originalJar = new File(projectDir, '26.1/26.1.jar')
+
+def libraryJars = versionData.libraries.collect { lib ->
+    def path = lib.downloads?.artifact?.path
+    if (path == null) return null
+    return new File(librariesDir, path)
+}.findAll { it != null && it.exists() && !it.name.startsWith('jspecify-') }
+
+def extraJars = fileTree('tools/extra-libs') { include '*.jar' }.files.sort { it.name }
+
+def unsignedJar = layout.buildDirectory.file('original/26.1-unsigned.jar')
+
+tasks.register('stripOriginalJar') {
+    inputs.file(originalJar)
+    outputs.file(unsignedJar)
+    doLast {
+        def outFile = unsignedJar.get().asFile
+        outFile.parentFile.mkdirs()
+        def zf = new java.util.zip.ZipFile(originalJar)
+        def zout = new java.util.zip.ZipOutputStream(new FileOutputStream(outFile))
+        try {
+            zf.entries().each { entry ->
+                def n = entry.name
+                if (n.startsWith('META-INF/') && (n.endsWith('.SF') || n.endsWith('.RSA') || n.endsWith('.DSA'))) return
+                zout.putNextEntry(new java.util.zip.ZipEntry(n))
+                if (!entry.isDirectory()) {
+                    zout.write(zf.getInputStream(entry).bytes)
+                }
+                zout.closeEntry()
+            }
+        } finally {
+            zout.close()
+            zf.close()
+        }
+    }
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src/main/java']
+        }
+        resources {
+            srcDirs = ['src/main/resources']
+        }
+    }
+}
+
+dependencies {
+    compileOnly files(unsignedJar) { builtBy 'stripOriginalJar' }
+    implementation files(unsignedJar) { builtBy 'stripOriginalJar' }
+    implementation files(extraJars + libraryJars)
+}
+
+tasks.named('compileJava') { dependsOn 'stripOriginalJar' }
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-nowarn']
+}
+
+tasks.named('jar') {
+    archiveFileName = 'judycraft-26.1.jar'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+def nativesDir = layout.buildDirectory.dir('natives')
+
+tasks.register('extractNatives') {
+    def outDir = nativesDir.get().asFile
+    outputs.dir(outDir)
+    doLast {
+        outDir.mkdirs()
+        def nativeJars = []
+        librariesDir.eachFileRecurse { f ->
+            if (f.isFile() && f.name.endsWith('.jar') && f.name.contains('natives-windows') && !f.name.contains('arm64') && !f.name.contains('windows-x86')) {
+                nativeJars << f
+            }
+        }
+        nativeJars.each { jarFile ->
+            zipTree(jarFile).matching { include '*.dll' }.each { f ->
+                def target = new File(outDir, f.name)
+                target.bytes = f.bytes
+            }
+        }
+        println "Natives extracted: ${outDir.listFiles()?.length ?: 0} files"
+    }
+}
+
+def currentOs = System.getProperty('os.name').toLowerCase()
+def currentArch = System.getProperty('os.arch').toLowerCase()
+
+def ruleAllows = { rule ->
+    if (rule.action == 'disallow') return false
+    def os = rule.os
+    if (os?.name && !currentOs.contains(os.name)) return false
+    if (os?.arch) {
+        def want64 = os.arch.contains('64')
+        if (want64 && currentArch.contains('x86')) return false
+        if (!want64 && os.arch == 'x86' && !currentArch.contains('x86')) return false
+    }
+    if (rule.features) return false
+    return true
+}
+
+def isAllowed = { entry ->
+    if (entry instanceof String) return true
+    def rules = entry.rules ?: []
+    if (rules.isEmpty()) return true
+    boolean allowed = false
+    for (rule in rules) {
+        if (ruleAllows(rule)) allowed = (rule.action == 'allow')
+    }
+    return allowed
+}
+
+def flattenArgs = { list ->
+    def out = []
+    list.each { entry ->
+        if (!isAllowed(entry)) return
+        def v = entry instanceof Map ? entry.value : entry
+        out.addAll(v instanceof List ? v : [v])
+    }
+    return out
+}
+
+tasks.register('runClient', JavaExec) {
+    dependsOn 'classes', 'extractNatives', 'stripOriginalJar'
+    group = 'run'
+    description = 'Runs the client with overlay classes first on the classpath.'
+    mainClass = versionData.mainClass
+    classpath = sourceSets.main.output + configurations.runtimeClasspath + files(unsignedJar)
+    def runDir = new File(projectDir, 'run')
+    doFirst {
+        runDir.mkdirs()
+        def cp = classpath.files.collect { it.absolutePath }.join(File.pathSeparator)
+        def playerName = 'Player'
+        def nameFile = new File(runDir, 'username.txt')
+        if (nameFile.exists()) {
+            def savedName = nameFile.text.trim()
+            if (savedName ==~ /[A-Za-z0-9_]{3,16}/) {
+                playerName = savedName
+            }
+        }
+        def replacements = [
+            natives_directory: nativesDir.get().asFile.absolutePath,
+            launcher_name: 'judycraft',
+            launcher_version: '1.0',
+            classpath: cp,
+            auth_player_name: playerName,
+            version_name: '26.1',
+            game_directory: runDir.absolutePath,
+            assets_root: new File(projectDir, 'assets').absolutePath,
+            assets_index_name: versionData.assetIndex.id,
+            auth_uuid: '00000000000000000000000000000000',
+            auth_access_token: '0',
+            clientid: '',
+            auth_xuid: '',
+            version_type: 'release'
+        ]
+        def sub = { String s ->
+            replacements.each { k, v -> s = s.replace('${' + k + '}', v.toString()) }
+            return s
+        }
+        def jvm = flattenArgs(versionData.arguments.jvm).collect { sub(it.toString()) }
+        def game = flattenArgs(versionData.arguments.game).collect { sub(it.toString()) }
+        def filteredJvm = []
+        for (int i = 0; i < jvm.size(); i++) {
+            if (jvm[i] == '-cp' || jvm[i] == '-classpath') {
+                i++
+                continue
+            }
+            filteredJvm << jvm[i]
+        }
+        def filteredGame = []
+        for (int i = 0; i < game.size(); i++) {
+            if (game[i] == '--uuid') {
+                i++
+                continue
+            }
+            filteredGame << game[i]
+        }
+        jvmArgs = filteredJvm
+        args = filteredGame
+    }
+}
