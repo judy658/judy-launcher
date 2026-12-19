@@ -29,3 +29,6 @@ server/judycraft-server-info.properties
 launcher/JudycraftLauncher.jar.new
 launcher/JudycraftLauncher.tmp
 launcher/update.bat
+
+# Sunucu giris bilgileri (yerel)
+uzaksunucu.txt

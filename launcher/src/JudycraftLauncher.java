@@ -95,7 +95,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.2";
+    private static final String LAUNCHER_VERSION = "1.3.3";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -188,6 +188,10 @@ public class JudycraftLauncher {
     private static JLabel serverNameLabel;
     private static JLabel serverAddressLabel;
     private static JLabel serverBadgeLabel;
+    private static JLabel serverDotLabel;
+    private static JLabel serverStatusLabel;
+    private static Timer serverStatusTimer;
+    private static boolean serverStatusLoading = false;
     private static NavTab navServers;
     private static ToggleButton specialServerToggle;
     private static JLabel specialServerStateLabel;
@@ -619,7 +623,7 @@ public class JudycraftLauncher {
             if (cleanServerValue(remote.getProperty("address"), "").isEmpty()) {
                 throw new IOException("adres eksik");
             }
-            applySpecialServerInfo(remote, "GitHub");
+            applySpecialServerInfo(remote, serverInfoUrl.contains("githubusercontent") ? "GitHub" : "API");
             try {
                 Files.createDirectories(cache.getParent());
                 try (java.io.Writer writer = Files.newBufferedWriter(cache, StandardCharsets.UTF_8)) {
@@ -1803,6 +1807,7 @@ public class JudycraftLauncher {
         CardPanel serverBox = new CardPanel(12);
         serverBox.setBounds(22, 86, 800, 116);
         JLabel serverDot = new JLabel("●");
+        serverDotLabel = serverDot;
         serverDot.setForeground(ACCENT);
         serverDot.setFont(uiFont(Font.PLAIN, 16));
         serverDot.setBounds(20, 36, 18, 20);
@@ -1821,6 +1826,12 @@ public class JudycraftLauncher {
         serverAddress.setFont(uiFont(Font.PLAIN, 12));
         serverAddress.setBounds(44, 58, 300, 18);
         serverBox.add(serverAddress);
+
+        serverStatusLabel = new JLabel("Durum kontrol ediliyor...");
+        serverStatusLabel.setForeground(new Color(158, 168, 184));
+        serverStatusLabel.setFont(uiFont(Font.PLAIN, 12));
+        serverStatusLabel.setBounds(44, 84, 736, 18);
+        serverBox.add(serverStatusLabel);
 
         JLabel serverBadge = new JLabel();
         serverBadgeLabel = serverBadge;
@@ -2081,6 +2092,108 @@ public class JudycraftLauncher {
         frame.setVisible(true);
         launcherPanel.startAnimation();
         checkForUpdates(false);
+        startServerStatusUpdates();
+    }
+
+    private static String serverStatusUrl() {
+        String u = serverInfoUrl;
+        if (u == null || u.isEmpty()) {
+            return "";
+        }
+        int q = u.indexOf('?');
+        String base = q >= 0 ? u.substring(0, q) : u;
+        if (base.endsWith("/api/server-info")) {
+            return base.substring(0, base.length() - "/api/server-info".length()) + "/api/status";
+        }
+        if (base.endsWith("/api/status")) {
+            return base;
+        }
+        return "";
+    }
+
+    private static void startServerStatusUpdates() {
+        if (serverStatusUrl().isEmpty()) {
+            return;
+        }
+        refreshServerStatus();
+        serverStatusTimer = new Timer(30000, e -> refreshServerStatus());
+        serverStatusTimer.start();
+    }
+
+    private static int parseIntField(String json, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d+)").matcher(json);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    private static void refreshServerStatus() {
+        String url = serverStatusUrl();
+        if (url.isEmpty() || serverStatusLoading) {
+            return;
+        }
+        serverStatusLoading = true;
+        Thread t = new Thread(() -> {
+            boolean online = false;
+            int count = 0;
+            int max = 0;
+            List<String> names = new ArrayList<>();
+            try {
+                HttpURLConnection c = openConnection(url, 2500, 2500);
+                c.setRequestProperty("Accept", "application/json");
+                int code = c.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    String body;
+                    try (InputStream in = c.getInputStream()) {
+                        body = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    }
+                    online = body.matches("(?s).*\"online\"\\s*:\\s*true.*");
+                    int pi = body.indexOf("\"players\"");
+                    String pblock = pi >= 0 ? body.substring(pi) : "";
+                    count = parseIntField(pblock, "online");
+                    max = parseIntField(pblock, "max");
+                    int ai = pblock.indexOf("\"names\"");
+                    if (ai >= 0) {
+                        int s = pblock.indexOf('[', ai);
+                        int e2 = pblock.indexOf(']', ai);
+                        if (s >= 0 && e2 > s) {
+                            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(pblock.substring(s + 1, e2));
+                            while (m.find()) {
+                                names.add(m.group(1).replace("\\\"", "\"").replace("\\\\", "\\"));
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            final boolean fOnline = online;
+            final int fCount = count;
+            final int fMax = max;
+            final List<String> fNames = names;
+            SwingUtilities.invokeLater(() -> {
+                serverStatusLoading = false;
+                if (serverStatusLabel == null) {
+                    return;
+                }
+                if (fOnline) {
+                    StringBuilder sb = new StringBuilder("Çevrimiçi - ").append(fCount).append("/").append(fMax).append(" oyuncu");
+                    if (!fNames.isEmpty()) {
+                        sb.append(": ").append(String.join(", ", fNames));
+                    }
+                    serverStatusLabel.setText(sb.toString());
+                    serverStatusLabel.setForeground(Color.WHITE);
+                    if (serverDotLabel != null) {
+                        serverDotLabel.setForeground(ACCENT);
+                    }
+                } else {
+                    serverStatusLabel.setText("Sunucu şu an kapalı ya da bilgi alınamıyor");
+                    serverStatusLabel.setForeground(new Color(158, 168, 184));
+                    if (serverDotLabel != null) {
+                        serverDotLabel.setForeground(ERROR);
+                    }
+                }
+            });
+        }, "Judycraft-ServerStatus");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static int compareVersions(String a, String b) {

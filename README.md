@@ -8,7 +8,8 @@ Minecraft 26.1 icin Judycraft launcher'i ve oyun ici ozel sunucu eklentisi.
 - Minecraft gorunumlu dugmeler, Minecraft piksel yazi tipi ve tik sesi
 - Pencere simgesi (zumrut kristali)
 - Oyun ici sunucu listesinin en ustunde sabit `judycraft` sunucusu
-- Uzak sunucu bilgisi: launcher her acilista GitHub'daki `sunucu-bilgileri.properties` dosyasini okur
+- Uzak sunucu bilgisi: launcher her acilista `serverInfoUrl` adresini okur (varsayilan: GitHub'daki `sunucu-bilgileri.properties`; sunucudaki API: `http://185.246.113.196:8080/api/server-info`)
+- Sunucular sekmesinde canli durum: sunucu acik mi, kac oyuncu var ve aktif oyuncularin adlari (API'den 30 saniyede bir yenilenir)
 - Eksik modlar Modrinth'ten otomatik indirilir, modlu sunucu icin Fabric otomatik acilir
 - Mod arama penceresi: mod kapaklari, kategori filtreleri (Performans, Yardimci, Gorsel...) ve siralama (Ilgi, Indirme, Yeni, Guncel); kurulu modlar "KURULU" etiketiyle isaretlenir
 - Skin sekmesi: MineSkin'ten onerilen skinler, arama (ad veya etiket; or. zombie), tek tikla indirip kutuphaneye ekleme ve kullanma
@@ -23,6 +24,15 @@ Minecraft 26.1 icin Judycraft launcher'i ve oyun ici ozel sunucu eklentisi.
 3. Launcher'i yeniden acin; bilgiler otomatik yenilenir.
 
 Uzak dosya okunamazsa launcher `server/judycraft-requirements.properties` yedegini kullanir.
+
+## Sunucu API'si (185.246.113.196:8080)
+
+- `GET /api/status`: canli durum (acik mi, surum, MOTD, oyuncu sayisi ve adlari)
+- `GET /api/players`: yalnizca aktif oyuncu sayisi ve adlari
+- `GET /api/info`: sabit bilgiler ve eklenti listesi
+- `GET /api/server-info`: launcher'in okudugu `properties` bicimi
+
+`serverInfoUrl` adresi `/api/server-info` ile biterse launcher durumu otomatik olarak `/api/status` adresinden okur.
 
 ## Launcher guncelleme
 
