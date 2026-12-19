@@ -95,7 +95,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.4";
+    private static final String LAUNCHER_VERSION = "1.3.5";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -243,6 +243,12 @@ public class JudycraftLauncher {
             Process process = startGame();
             System.out.println("Game process started, log: " + logFile);
             System.exit(process.waitFor());
+        }
+        if (args.length > 0 && args[0].equals("--preview-login")) {
+            SwingUtilities.invokeAndWait(JudycraftLauncher::showLoginOverlay);
+            Thread.sleep(4000);
+            SwingUtilities.invokeAndWait(JudycraftLauncher::hideLoginOverlay);
+            System.exit(0);
         }
         SwingUtilities.invokeLater(JudycraftLauncher::buildUi);
     }
@@ -2111,6 +2117,14 @@ public class JudycraftLauncher {
         return "";
     }
 
+    private static String apiBaseUrl() {
+        String status = serverStatusUrl();
+        if (status.endsWith("/api/status")) {
+            return status.substring(0, status.length() - "/api/status".length());
+        }
+        return "";
+    }
+
     private static void startServerStatusUpdates() {
         if (serverStatusUrl().isEmpty()) {
             return;
@@ -3838,6 +3852,7 @@ public class JudycraftLauncher {
                     });
                 }
                 Process process = startGame(useWidth, useHeight, resolutionToggle.isSelected());
+                startLoginWatcher(process);
                 SwingUtilities.invokeLater(() -> {
                     statusLabel.setText("Oyun çalışıyor...");
                     launcherPanel.stopAnimation();
@@ -5949,6 +5964,277 @@ public class JudycraftLauncher {
             g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
             g2.dispose();
             super.paintComponent(g);
+        }
+    }
+
+    // ── Giris ekrani (GT6 taklidi, launcher'a gomulu) ─────────────
+
+    private static volatile LoginOverlay loginOverlay;
+    private static volatile boolean loginWatcherActive = false;
+
+    private static void startLoginWatcher(Process gameProcess) {
+        String base = apiBaseUrl();
+        String user = currentUsername;
+        if (base.isEmpty() || user == null || user.isBlank() || loginWatcherActive) {
+            return;
+        }
+        loginWatcherActive = true;
+        Thread t = new Thread(() -> {
+            boolean overlayShown = false;
+            try {
+                while (gameProcess.isAlive()) {
+                    String state = fetchLoginState(base, user);
+                    if ("pending".equals(state)) {
+                        if (!overlayShown) {
+                            SwingUtilities.invokeAndWait(JudycraftLauncher::showLoginOverlay);
+                            overlayShown = true;
+                        }
+                    } else if (overlayShown) {
+                        SwingUtilities.invokeAndWait(JudycraftLauncher::hideLoginOverlay);
+                        overlayShown = false;
+                    }
+                    Thread.sleep(1200);
+                }
+            } catch (InterruptedException ignored) {
+            } catch (Exception ignored) {
+            } finally {
+                try {
+                    SwingUtilities.invokeAndWait(JudycraftLauncher::hideLoginOverlay);
+                } catch (Exception ignored) {
+                }
+                loginWatcherActive = false;
+            }
+        }, "Judycraft-LoginWatcher");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static String fetchLoginState(String base, String username) {
+        try {
+            String url = base + "/api/mc/session?username=" + URLEncoder.encode(username, StandardCharsets.UTF_8);
+            HttpURLConnection c = openConnection(url, 1500, 1500);
+            c.setRequestProperty("Accept", "application/json");
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return "";
+            }
+            String body;
+            try (InputStream in = c.getInputStream()) {
+                body = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            String state = extractJsonString(body, "state");
+            return state == null ? "" : state;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void showLoginOverlay() {
+        if (loginOverlay != null && !loginOverlay.closed) {
+            return;
+        }
+        hideLoginOverlay();
+        LoginOverlay overlay = new LoginOverlay();
+        loginOverlay = overlay;
+        overlay.open();
+    }
+
+    private static void hideLoginOverlay() {
+        LoginOverlay overlay = loginOverlay;
+        loginOverlay = null;
+        if (overlay != null) {
+            overlay.close();
+        }
+    }
+
+    private static final class LoginOverlay {
+        private static final int PHOTO_MS = 5000;
+        private static final int TOTAL_MS = 35000;
+        private static final int FADE_MS = 600;
+        private static final int MUSIC_DELAY_MS = 2000;
+
+        private final JFrame window;
+        private final OverlayPanel panel;
+        private final Timer timer;
+        private final List<BufferedImage> photos = new ArrayList<>();
+        private final long startNanos = System.nanoTime();
+        private volatile boolean closed = false;
+        private boolean musicStarted = false;
+        private Clip music;
+
+        LoginOverlay() {
+            for (int i = 1; i <= 6; i++) {
+                BufferedImage img = loadResourceImage("/login/" + i + ".jpg");
+                if (img != null) {
+                    photos.add(img);
+                }
+            }
+            panel = new OverlayPanel();
+            panel.setPreferredSize(new Dimension(1280, 720));
+            panel.setBackground(Color.BLACK);
+
+            window = new JFrame("Judycraft");
+            window.setUndecorated(true);
+            window.setAlwaysOnTop(true);
+            window.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+            window.setContentPane(panel);
+            window.pack();
+            window.setLocationRelativeTo(null);
+
+            panel.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (e.getX() >= panel.getWidth() - 64 && e.getY() <= 56) {
+                        close();
+                    }
+                }
+            });
+            panel.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                    .put(javax.swing.KeyStroke.getKeyStroke("ESCAPE"), "close-overlay");
+            panel.getActionMap().put("close-overlay", new javax.swing.AbstractAction() {
+                @Override
+                public void actionPerformed(java.awt.event.ActionEvent e) {
+                    close();
+                }
+            });
+
+            timer = new Timer(50, e -> {
+                if (closed) {
+                    return;
+                }
+                if (!musicStarted && elapsedMs() >= MUSIC_DELAY_MS) {
+                    musicStarted = true;
+                    startMusic();
+                }
+                panel.repaint();
+            });
+        }
+
+        long elapsedMs() {
+            return (System.nanoTime() - startNanos) / 1_000_000L;
+        }
+
+
+
+        void open() {
+            window.setVisible(true);
+            timer.start();
+        }
+
+        void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            timer.stop();
+            synchronized (this) {
+                if (music != null) {
+                    try {
+                        music.stop();
+                    } catch (Exception ignored) {
+                    }
+                    try {
+                        music.close();
+                    } catch (Exception ignored) {
+                    }
+                    music = null;
+                }
+            }
+            window.dispose();
+        }
+
+        private void startMusic() {
+            Thread t = new Thread(() -> {
+                try {
+                    java.net.URL url = JudycraftLauncher.class.getResource("/login/music.wav");
+                    if (url == null) {
+                        return;
+                    }
+                    Clip clip;
+                    try (AudioInputStream in = AudioSystem.getAudioInputStream(url)) {
+                        clip = AudioSystem.getClip();
+                        clip.open(in);
+                    }
+                    synchronized (this) {
+                        if (closed) {
+                            clip.close();
+                            return;
+                        }
+                        music = clip;
+                    }
+                    clip.start();
+                } catch (Exception ignored) {
+                }
+            }, "Judycraft-LoginMusic");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        private final class OverlayPanel extends JPanel {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+                g2.setColor(Color.BLACK);
+                g2.fillRect(0, 0, w, h);
+                long elapsed = elapsedMs();
+                int idx = photos.isEmpty() ? -1 : Math.min(photos.size() - 1, (int) (elapsed / PHOTO_MS));
+                if (idx >= 0) {
+                    BufferedImage img = photos.get(idx);
+                    double scale = Math.max((double) w / img.getWidth(), (double) h / img.getHeight());
+                    int dw = (int) Math.ceil(img.getWidth() * scale);
+                    int dh = (int) Math.ceil(img.getHeight() * scale);
+                    int dx = (w - dw) / 2;
+                    int dy = (h - dh) / 2;
+                    long since = elapsed - (long) idx * PHOTO_MS;
+                    float alpha = Math.max(0f, Math.min(1f, since / (float) FADE_MS));
+                    g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
+                    g2.drawImage(img, dx, dy, dw, dh, null);
+                    g2.setComposite(AlphaComposite.SrcOver);
+                }
+                g2.setPaint(new GradientPaint(0, h * 0.55f, new Color(0, 0, 0, 0), 0, h, new Color(0, 0, 0, 200)));
+                g2.fillRect(0, (int) (h * 0.55f), w, (int) (h * 0.45f));
+                g2.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 150), 0, 70, new Color(0, 0, 0, 0)));
+                g2.fillRect(0, 0, w, 70);
+
+                int pct = (int) Math.min(100, elapsed * 100 / TOTAL_MS);
+                String title = "NOW LOADING " + pct + "%";
+                g2.setFont(displayFont(Font.BOLD, 34));
+                FontMetrics fm = g2.getFontMetrics();
+                int tx = (w - fm.stringWidth(title)) / 2;
+                int ty = h - 142;
+                g2.setColor(new Color(0, 0, 0, 200));
+                g2.drawString(title, tx + 3, ty + 3);
+                g2.setColor(Color.WHITE);
+                g2.drawString(title, tx, ty);
+
+                int bw = Math.min(560, w - 160);
+                int bh = 12;
+                int bx = (w - bw) / 2;
+                int by = h - 112;
+                g2.setColor(new Color(25, 28, 34, 230));
+                g2.fillRoundRect(bx, by, bw, bh, bh, bh);
+                g2.setColor(new Color(86, 227, 86));
+                int fillW = Math.max(bh, (int) ((bw - 4) * (pct / 100.0)));
+                g2.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, bh - 4, bh - 4);
+
+                String hint = "Giriş yapmak için oyunda /login <site şifren> yaz";
+                g2.setFont(uiFont(Font.PLAIN, 15));
+                fm = g2.getFontMetrics();
+                g2.setColor(new Color(210, 215, 225, 230));
+                g2.drawString(hint, (w - fm.stringWidth(hint)) / 2, h - 78);
+
+                String closeText = "Kapat (ESC)";
+                g2.setFont(uiFont(Font.PLAIN, 13));
+                fm = g2.getFontMetrics();
+                g2.setColor(new Color(235, 238, 245, 220));
+                g2.drawString(closeText, w - fm.stringWidth(closeText) - 18, 30);
+                g2.dispose();
+            }
         }
     }
 }
