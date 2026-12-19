@@ -95,7 +95,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.3";
+    private static final String LAUNCHER_VERSION = "1.3.4";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -2174,11 +2174,7 @@ public class JudycraftLauncher {
                     return;
                 }
                 if (fOnline) {
-                    StringBuilder sb = new StringBuilder("Çevrimiçi - ").append(fCount).append("/").append(fMax).append(" oyuncu");
-                    if (!fNames.isEmpty()) {
-                        sb.append(": ").append(String.join(", ", fNames));
-                    }
-                    serverStatusLabel.setText(sb.toString());
+                    serverStatusLabel.setText("Çevrimiçi - " + fCount + "/" + fMax + " oyuncu");
                     serverStatusLabel.setForeground(Color.WHITE);
                     if (serverDotLabel != null) {
                         serverDotLabel.setForeground(ACCENT);
