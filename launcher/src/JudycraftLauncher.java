@@ -72,6 +72,7 @@ import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
@@ -95,7 +96,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.5";
+    private static final String LAUNCHER_VERSION = "1.3.6";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -245,7 +246,7 @@ public class JudycraftLauncher {
             System.exit(process.waitFor());
         }
         if (args.length > 0 && args[0].equals("--preview-login")) {
-            SwingUtilities.invokeAndWait(JudycraftLauncher::showLoginOverlay);
+            SwingUtilities.invokeAndWait(() -> showLoginOverlay("", currentUsername));
             Thread.sleep(4000);
             SwingUtilities.invokeAndWait(JudycraftLauncher::hideLoginOverlay);
             System.exit(0);
@@ -5986,7 +5987,7 @@ public class JudycraftLauncher {
                     String state = fetchLoginState(base, user);
                     if ("pending".equals(state)) {
                         if (!overlayShown) {
-                            SwingUtilities.invokeAndWait(JudycraftLauncher::showLoginOverlay);
+                            SwingUtilities.invokeAndWait(() -> showLoginOverlay(base, user));
                             overlayShown = true;
                         }
                     } else if (overlayShown) {
@@ -6029,12 +6030,12 @@ public class JudycraftLauncher {
         }
     }
 
-    private static void showLoginOverlay() {
+    private static void showLoginOverlay(String base, String user) {
         if (loginOverlay != null && !loginOverlay.closed) {
             return;
         }
         hideLoginOverlay();
-        LoginOverlay overlay = new LoginOverlay();
+        LoginOverlay overlay = new LoginOverlay(base, user);
         loginOverlay = overlay;
         overlay.open();
     }
@@ -6052,34 +6053,87 @@ public class JudycraftLauncher {
         private static final int TOTAL_MS = 35000;
         private static final int FADE_MS = 600;
         private static final int MUSIC_DELAY_MS = 2000;
+        private static final int MIN_PASSWORD_LENGTH = 6;
+        private static final Color STATUS_NEUTRAL = new Color(178, 186, 200);
+        private static final Color STATUS_OK = new Color(120, 232, 120);
 
+        private final String base;
+        private final String user;
         private final JFrame window;
         private final OverlayPanel panel;
         private final Timer timer;
         private final List<BufferedImage> photos = new ArrayList<>();
         private final long startNanos = System.nanoTime();
+        private final JPasswordField passwordField = new JPasswordField();
+        private final JButton loginButton = new JButton("Giriş Yap");
+        private final JLabel statusLabel = new JLabel("", JLabel.CENTER);
         private volatile boolean closed = false;
         private boolean musicStarted = false;
+        private boolean loginBusy = false;
         private Clip music;
 
-        LoginOverlay() {
+        LoginOverlay(String base, String user) {
+            String b = base == null ? "" : base.trim();
+            while (b.endsWith("/")) {
+                b = b.substring(0, b.length() - 1);
+            }
+            this.base = b;
+            this.user = user == null ? "" : user.trim();
+
             for (int i = 1; i <= 6; i++) {
                 BufferedImage img = loadResourceImage("/login/" + i + ".jpg");
                 if (img != null) {
                     photos.add(img);
                 }
             }
+
             panel = new OverlayPanel();
-            panel.setPreferredSize(new Dimension(1280, 720));
-            panel.setBackground(Color.BLACK);
+            panel.setBackground(new Color(6, 7, 10));
+            panel.setLayout(null);
+
+            passwordField.setFont(overlayFont(Font.PLAIN, 16));
+            passwordField.setForeground(Color.WHITE);
+            passwordField.setCaretColor(Color.WHITE);
+            passwordField.setBackground(new Color(24, 27, 35));
+            passwordField.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(new Color(74, 81, 96), 1, true),
+                    BorderFactory.createEmptyBorder(8, 12, 8, 12)));
+            passwordField.addActionListener(e -> submitLogin());
+
+            loginButton.setFont(overlayFont(Font.BOLD, 15));
+            loginButton.setForeground(new Color(10, 14, 10));
+            loginButton.setBackground(new Color(86, 227, 86));
+            loginButton.setFocusPainted(false);
+            loginButton.setBorderPainted(false);
+            loginButton.setOpaque(true);
+            loginButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            loginButton.addActionListener(e -> submitLogin());
+
+            statusLabel.setFont(overlayFont(Font.PLAIN, 14));
+            statusLabel.setForeground(STATUS_NEUTRAL);
+            statusLabel.setOpaque(false);
+            statusLabel.setText(this.user.isEmpty()
+                    ? "Site şifreni yaz ve Giriş Yap'a bas."
+                    : "Oyuncu: " + this.user + " — site şifreni yaz ve Giriş Yap'a bas.");
+
+            panel.add(passwordField);
+            panel.add(loginButton);
+            panel.add(statusLabel);
+            panel.addComponentListener(new java.awt.event.ComponentAdapter() {
+                @Override
+                public void componentResized(java.awt.event.ComponentEvent e) {
+                    layoutComponents();
+                }
+            });
 
             window = new JFrame("Judycraft");
             window.setUndecorated(true);
             window.setAlwaysOnTop(true);
             window.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
             window.setContentPane(panel);
-            window.pack();
-            window.setLocationRelativeTo(null);
+            java.awt.Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .getDefaultScreenDevice().getDefaultConfiguration().getBounds();
+            window.setBounds(screen);
 
             panel.addMouseListener(new MouseAdapter() {
                 @Override
@@ -6110,14 +6164,47 @@ public class JudycraftLauncher {
             });
         }
 
+        private static Font overlayFont(int style, int size) {
+            String[] preferred = {"Segoe UI", "Arial"};
+            List<String> available = Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+            for (String name : preferred) {
+                if (available.contains(name)) {
+                    return new Font(name, style, size);
+                }
+            }
+            return new Font(Font.SANS_SERIF, style, size);
+        }
+
+        private int barHeight() {
+            return Math.max(160, (int) Math.round(panel.getHeight() * 0.16));
+        }
+
+        private void layoutComponents() {
+            int w = panel.getWidth();
+            int h = panel.getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            int areaH = Math.max(1, h - barHeight());
+            int fieldW = Math.min(340, Math.max(200, w / 5));
+            int buttonW = 150;
+            int gap = 12;
+            int x = (w - (fieldW + gap + buttonW)) / 2;
+            int y = areaH + 72;
+            passwordField.setBounds(x, y, fieldW, 40);
+            loginButton.setBounds(x + fieldW + gap, y, buttonW, 40);
+            statusLabel.setBounds(20, areaH + 122, w - 40, 24);
+        }
+
         long elapsedMs() {
             return (System.nanoTime() - startNanos) / 1_000_000L;
         }
 
-
-
         void open() {
             window.setVisible(true);
+            window.toFront();
+            layoutComponents();
+            passwordField.requestFocusInWindow();
             timer.start();
         }
 
@@ -6141,6 +6228,119 @@ public class JudycraftLauncher {
                 }
             }
             window.dispose();
+        }
+
+        private void setStatus(String text, Color color) {
+            statusLabel.setText(text);
+            statusLabel.setForeground(color);
+        }
+
+        private void submitLogin() {
+            if (closed || loginBusy) {
+                return;
+            }
+            if (base.isEmpty() || user.isEmpty()) {
+                setStatus("Sunucu adresi bulunamadı. Launcher'ı yeniden başlat.", ERROR);
+                return;
+            }
+            final String password = new String(passwordField.getPassword());
+            if (password.length() < MIN_PASSWORD_LENGTH) {
+                setStatus("Şifre en az " + MIN_PASSWORD_LENGTH + " karakter olmalı.", ERROR);
+                passwordField.requestFocusInWindow();
+                return;
+            }
+            loginBusy = true;
+            loginButton.setEnabled(false);
+            loginButton.setText("Kontrol ediliyor...");
+            setStatus("Giriş kontrol ediliyor...", STATUS_NEUTRAL);
+            new Thread(() -> {
+                final String body = postLogin(base, user, password);
+                SwingUtilities.invokeLater(() -> handleLoginResult(body));
+            }, "Judycraft-LoginRequest").start();
+        }
+
+        private String postLogin(String baseUrl, String username, String password) {
+            try {
+                HttpURLConnection c = openConnection(baseUrl + "/api/mc/login", 4000, 8000);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                c.setRequestProperty("Accept", "application/json");
+                String payload = "{\"username\":\"" + jsonEscape(username) + "\",\"password\":\"" + jsonEscape(password) + "\"}";
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(payload.getBytes(StandardCharsets.UTF_8));
+                }
+                int code = c.getResponseCode();
+                InputStream in = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+                if (in == null) {
+                    return "";
+                }
+                try (InputStream stream = in) {
+                    return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+                }
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        private void handleLoginResult(String body) {
+            if (closed) {
+                return;
+            }
+            String result = body == null ? "" : extractJsonString(body, "result");
+            int remaining = body == null ? 0 : parseIntField(body, "remaining");
+            loginButton.setEnabled(true);
+            loginButton.setText("Giriş Yap");
+            loginBusy = false;
+            switch (result) {
+                case "OK" -> {
+                    loginButton.setEnabled(false);
+                    loginButton.setText("Giriş yapıldı");
+                    passwordField.setText("");
+                    setStatus("Giriş başarılı! Oyuna bağlanılıyor...", STATUS_OK);
+                }
+                case "WRONG_PASSWORD" -> {
+                    setStatus(remaining > 0 ? "Şifre yanlış. Kalan deneme: " + remaining : "Şifre yanlış.", ERROR);
+                    passwordField.setText("");
+                    passwordField.requestFocusInWindow();
+                }
+                case "TOO_MANY_ATTEMPTS" -> {
+                    setStatus("Çok fazla hatalı deneme. Birazdan oyundan atılacaksın.", ERROR);
+                    loginButton.setEnabled(false);
+                    loginButton.setText("Giriş yapıldı");
+                }
+                case "TOO_SHORT" -> {
+                    setStatus("Şifre en az " + MIN_PASSWORD_LENGTH + " karakter olmalı.", ERROR);
+                    passwordField.requestFocusInWindow();
+                }
+                case "NOT_REGISTERED" -> setStatus("Bu Minecraft adı siteye bağlanmamış. Siteden bağla.", ERROR);
+                case "EMAIL_NOT_CONFIRMED" -> setStatus("E-posta adresin doğrulanmamış.", ERROR);
+                case "RATE_LIMITED" -> setStatus("Çok fazla deneme yapıldı. Biraz bekleyip tekrar dene.", ERROR);
+                case "NOT_PENDING" -> setStatus("Giriş oturumu bulunamadı. Oyuna tekrar bağlan.", ERROR);
+                default -> setStatus("Sunucuya ulaşılamadı. Birazdan tekrar dene.", ERROR);
+            }
+        }
+
+        private static String jsonEscape(String value) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < value.length(); i++) {
+                char ch = value.charAt(i);
+                switch (ch) {
+                    case '\\' -> sb.append("\\\\");
+                    case '"' -> sb.append("\\\"");
+                    case '\n' -> sb.append("\\n");
+                    case '\r' -> sb.append("\\r");
+                    case '\t' -> sb.append("\\t");
+                    default -> {
+                        if (ch < 0x20) {
+                            sb.append(String.format("\\u%04x", (int) ch));
+                        } else {
+                            sb.append(ch);
+                        }
+                    }
+                }
+            }
+            return sb.toString();
         }
 
         private void startMusic() {
@@ -6179,57 +6379,57 @@ public class JudycraftLauncher {
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 int w = getWidth();
                 int h = getHeight();
-                g2.setColor(Color.BLACK);
+                int barH = barHeight();
+                int areaH = Math.max(1, h - barH);
+                g2.setColor(new Color(6, 7, 10));
                 g2.fillRect(0, 0, w, h);
+
                 long elapsed = elapsedMs();
                 int idx = photos.isEmpty() ? -1 : Math.min(photos.size() - 1, (int) (elapsed / PHOTO_MS));
                 if (idx >= 0) {
                     BufferedImage img = photos.get(idx);
-                    double scale = Math.max((double) w / img.getWidth(), (double) h / img.getHeight());
-                    int dw = (int) Math.ceil(img.getWidth() * scale);
-                    int dh = (int) Math.ceil(img.getHeight() * scale);
+                    // Foto kirpilmadan tamamen gorunsun (contain; alttaki yazilar dahil).
+                    double scale = Math.min((double) w / img.getWidth(), (double) areaH / img.getHeight());
+                    int dw = (int) Math.round(img.getWidth() * scale);
+                    int dh = (int) Math.round(img.getHeight() * scale);
                     int dx = (w - dw) / 2;
-                    int dy = (h - dh) / 2;
+                    int dy = (areaH - dh) / 2;
                     long since = elapsed - (long) idx * PHOTO_MS;
                     float alpha = Math.max(0f, Math.min(1f, since / (float) FADE_MS));
                     g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
                     g2.drawImage(img, dx, dy, dw, dh, null);
                     g2.setComposite(AlphaComposite.SrcOver);
                 }
-                g2.setPaint(new GradientPaint(0, h * 0.55f, new Color(0, 0, 0, 0), 0, h, new Color(0, 0, 0, 200)));
-                g2.fillRect(0, (int) (h * 0.55f), w, (int) (h * 0.45f));
-                g2.setPaint(new GradientPaint(0, 0, new Color(0, 0, 0, 150), 0, 70, new Color(0, 0, 0, 0)));
-                g2.fillRect(0, 0, w, 70);
+
+                // Alt kontrol cubugu: foto ve yazilar bu alana girmez.
+                g2.setColor(new Color(10, 11, 15));
+                g2.fillRect(0, areaH, w, barH);
+                g2.setColor(new Color(46, 50, 62));
+                g2.drawLine(0, areaH, w, areaH);
 
                 int pct = (int) Math.min(100, elapsed * 100 / TOTAL_MS);
                 String title = "NOW LOADING " + pct + "%";
-                g2.setFont(displayFont(Font.BOLD, 34));
+                g2.setFont(displayFont(Font.BOLD, 28));
                 FontMetrics fm = g2.getFontMetrics();
                 int tx = (w - fm.stringWidth(title)) / 2;
-                int ty = h - 142;
-                g2.setColor(new Color(0, 0, 0, 200));
-                g2.drawString(title, tx + 3, ty + 3);
+                int ty = areaH + 34;
+                g2.setColor(new Color(0, 0, 0, 180));
+                g2.drawString(title, tx + 2, ty + 2);
                 g2.setColor(Color.WHITE);
                 g2.drawString(title, tx, ty);
 
-                int bw = Math.min(560, w - 160);
-                int bh = 12;
+                int bw = Math.min(620, w - 160);
+                int bh = 10;
                 int bx = (w - bw) / 2;
-                int by = h - 112;
+                int by = areaH + 48;
                 g2.setColor(new Color(25, 28, 34, 230));
                 g2.fillRoundRect(bx, by, bw, bh, bh, bh);
                 g2.setColor(new Color(86, 227, 86));
                 int fillW = Math.max(bh, (int) ((bw - 4) * (pct / 100.0)));
-                g2.fillRoundRect(bx + 2, by + 2, fillW, bh - 4, bh - 4, bh - 4);
-
-                String hint = "Giriş yapmak için oyunda /login <site şifren> yaz";
-                g2.setFont(uiFont(Font.PLAIN, 15));
-                fm = g2.getFontMetrics();
-                g2.setColor(new Color(210, 215, 225, 230));
-                g2.drawString(hint, (w - fm.stringWidth(hint)) / 2, h - 78);
+                g2.fillRoundRect(bx + 2, by + 2, Math.min(fillW, bw - 4), bh - 4, bh - 4, bh - 4);
 
                 String closeText = "Kapat (ESC)";
-                g2.setFont(uiFont(Font.PLAIN, 13));
+                g2.setFont(overlayFont(Font.PLAIN, 13));
                 fm = g2.getFontMetrics();
                 g2.setColor(new Color(235, 238, 245, 220));
                 g2.drawString(closeText, w - fm.stringWidth(closeText) - 18, 30);
