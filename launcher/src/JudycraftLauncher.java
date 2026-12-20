@@ -39,6 +39,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -96,7 +97,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.7";
+    private static final String LAUNCHER_VERSION = "1.3.9";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -165,6 +166,8 @@ public class JudycraftLauncher {
     private static String serverInfoUrl = "";
     private static boolean specialServerVisible = true;
     private static boolean specialServerModded = false;
+    private static final String DEFAULT_SERVER_DESCRIPTION = "Minecraft 26.1 • Sesli sohbetli özel sunucu";
+    private static String specialServerDescription = DEFAULT_SERVER_DESCRIPTION;
     private static Font pixelFont;
     private static BufferedImage buttonNormal;
     private static BufferedImage buttonHighlighted;
@@ -188,6 +191,8 @@ public class JudycraftLauncher {
     private static final LinkedHashMap<String, String> specialServerMods = new LinkedHashMap<>();
     private static JLabel serverNameLabel;
     private static JLabel serverAddressLabel;
+    private static JLabel serverDescriptionLabel;
+    private static BufferedImage serverCover;
     private static JLabel serverBadgeLabel;
     private static JLabel serverDotLabel;
     private static JLabel serverStatusLabel;
@@ -316,6 +321,7 @@ public class JudycraftLauncher {
         buttonNormal = loadResourceImage("/button/button.png");
         buttonHighlighted = loadResourceImage("/button/button_highlighted.png");
         buttonDisabled = loadResourceImage("/button/button_disabled.png");
+        serverCover = loadResourceImage("/server/cover.jpg");
         checkboxNormal = loadResourceImage("/button/checkbox.png");
         checkboxHighlighted = loadResourceImage("/button/checkbox_highlighted.png");
         checkboxSelected = loadResourceImage("/button/checkbox_selected.png");
@@ -584,6 +590,7 @@ public class JudycraftLauncher {
         specialServerMods.clear();
         specialServerName = cleanServerValue(req.getProperty("name"), DEFAULT_SERVER_NAME);
         specialServerAddress = cleanServerValue(req.getProperty("address"), DEFAULT_SERVER_ADDRESS);
+        specialServerDescription = cleanServerValue(req.getProperty("description"), DEFAULT_SERVER_DESCRIPTION);
         specialServerResourcePack = !"false".equalsIgnoreCase(req.getProperty("resourcepack", "true").trim());
         specialServerModded = !"false".equalsIgnoreCase(req.getProperty("modded", "false").trim());
         specialServerInfoSource = source;
@@ -643,10 +650,63 @@ public class JudycraftLauncher {
         }
     }
 
+    private static String requiredModDisplayName(String projectId, String modId) {
+        if ("voicechat".equalsIgnoreCase(modId) || "9eGKb6K1".equalsIgnoreCase(projectId)) {
+            return "Simple Voice Chat";
+        }
+        return modId.isEmpty() ? projectId : modId;
+    }
+
+    private static List<String> missingSpecialServerModNames() {
+        List<String> missing = new ArrayList<>();
+        if (!specialServerModded || specialServerMods.isEmpty()) {
+            return missing;
+        }
+        Set<String> enabledModIds = installedModIds();
+        for (Map.Entry<String, String> req : specialServerMods.entrySet()) {
+            String projectId = req.getKey();
+            String modId = req.getValue();
+            if (!modId.isEmpty() && !enabledModIds.contains(modId)) {
+                missing.add(requiredModDisplayName(projectId, modId));
+            }
+        }
+        return missing;
+    }
+
+    private static boolean hasRequiredServerMods(Path modsDir) {
+        if (!specialServerModded || specialServerMods.isEmpty()) {
+            return true;
+        }
+        Set<String> ids = new HashSet<>();
+        if (modsDir != null && Files.isDirectory(modsDir)) {
+            try (Stream<Path> stream = Files.list(modsDir)) {
+                List<Path> jars = stream
+                    .filter(Files::isRegularFile)
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))
+                    .toList();
+                for (Path jar : jars) {
+                    collectModIds(jar, ids, 0);
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        for (Map.Entry<String, String> req : specialServerMods.entrySet()) {
+            String modId = req.getValue();
+            if (!modId.isEmpty() && !ids.contains(modId)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static String specialServerRequirementText() {
         String modPart = specialServerModded
-            ? "Modlu sunucu: Fabric ile başlatılır. Gereken modlar (" + specialServerMods.size() + ") eksikse otomatik indirilir."
+            ? "Modlu sunucu: Fabric ile başlatılır. Gereken modlar (" + specialServerMods.size() + ") eksikse indirme izni sorulur; izin verilmezse sunucuya girilmez."
             : "Normal sunucu: Fabric ve ek mod gerekmez.";
+        List<String> missingMods = specialServerModded ? missingSpecialServerModNames() : List.of();
+        if (!missingMods.isEmpty()) {
+            modPart += " Eksik: " + String.join(", ", missingMods) + ".";
+        }
         String packPart = specialServerResourcePack ? "Kaynak paketi: her zaman açık." : "Kaynak paketi: oyun sorar.";
         return modPart + " " + packPart + " Bilgi kaynağı: " + specialServerInfoSource + ".";
     }
@@ -670,8 +730,10 @@ public class JudycraftLauncher {
         for (String id : profileOrder) {
             Profile p = profiles.get(id);
             if (p != null) {
-                boolean include = specialServerVisible && (!specialServerModded || p.fabric);
-                syncSpecialServerToDir(root.resolve(p.dir).toAbsolutePath().normalize(), include);
+                Path dir = root.resolve(p.dir).toAbsolutePath().normalize();
+                boolean include = specialServerVisible && (!specialServerModded || p.fabric)
+                    && (!specialServerModded || hasRequiredServerMods(dir.resolve("mods")));
+                syncSpecialServerToDir(dir, include);
             }
         }
         boolean runFabric = fabricEnabled;
@@ -679,7 +741,9 @@ public class JudycraftLauncher {
         if (def != null) {
             runFabric = def.fabric;
         }
-        syncSpecialServerToDir(runDir, specialServerVisible && (!specialServerModded || runFabric));
+        boolean runInclude = specialServerVisible && (!specialServerModded
+            || (runFabric && hasRequiredServerMods(runDir.resolve("mods"))));
+        syncSpecialServerToDir(runDir, runInclude);
     }
 
     private static void updateSpecialServerLabels() {
@@ -688,6 +752,9 @@ public class JudycraftLauncher {
         }
         if (serverAddressLabel != null) {
             serverAddressLabel.setText(specialServerAddress);
+        }
+        if (serverDescriptionLabel != null) {
+            serverDescriptionLabel.setText(specialServerDescription);
         }
         if (serverBadgeLabel != null) {
             serverBadgeLabel.setText(specialServerResourcePack ? "KAYNAK PAKETİ: HER ZAMAN AÇIK" : "KAYNAK PAKETİ: OYUN SORAR");
@@ -705,6 +772,9 @@ public class JudycraftLauncher {
                 if (specialServerModded && !fab) {
                     specialServerStateLabel.setText("Fabric kapalı: görünmez");
                     specialServerStateLabel.setForeground(ERROR);
+                } else if (specialServerModded && !hasRequiredServerMods(activeGameDir().resolve("mods"))) {
+                    specialServerStateLabel.setText("Eksik zorunlu mod: listede görünmez");
+                    specialServerStateLabel.setForeground(ERROR);
                 } else {
                     specialServerStateLabel.setText("Şu an: Görünür" + (specialServerModded ? " (Fabric)" : ""));
                     specialServerStateLabel.setForeground(ACCENT);
@@ -712,7 +782,7 @@ public class JudycraftLauncher {
             }
         }
         if (specialServerRequirementLabel != null) {
-            specialServerRequirementLabel.setText(specialServerRequirementText());
+            specialServerRequirementLabel.setText("<html>" + specialServerRequirementText() + "</html>");
         }
     }
 
@@ -1812,32 +1882,42 @@ public class JudycraftLauncher {
         serversCard.add(serversDesc);
 
         CardPanel serverBox = new CardPanel(12);
-        serverBox.setBounds(22, 86, 800, 116);
+        serverBox.setBounds(22, 84, 800, 134);
+        ServerCoverPanel serverCoverPanel = new ServerCoverPanel();
+        serverCoverPanel.setBounds(18, 18, 176, 99);
+        serverBox.add(serverCoverPanel);
         JLabel serverDot = new JLabel("●");
         serverDotLabel = serverDot;
         serverDot.setForeground(ACCENT);
         serverDot.setFont(uiFont(Font.PLAIN, 16));
-        serverDot.setBounds(20, 36, 18, 20);
+        serverDot.setBounds(210, 17, 16, 20);
         serverBox.add(serverDot);
 
         JLabel serverName = new JLabel(specialServerName);
         serverNameLabel = serverName;
         serverName.setForeground(Color.WHITE);
         serverName.setFont(displayFont(Font.BOLD, 22));
-        serverName.setBounds(44, 20, 300, 32);
+        serverName.setBounds(230, 12, 290, 32);
         serverBox.add(serverName);
+
+        JLabel serverDescription = new JLabel(specialServerDescription);
+        serverDescriptionLabel = serverDescription;
+        serverDescription.setForeground(new Color(134, 232, 152));
+        serverDescription.setFont(uiFont(Font.PLAIN, 12));
+        serverDescription.setBounds(212, 46, 390, 18);
+        serverBox.add(serverDescription);
 
         JLabel serverAddress = new JLabel(specialServerAddress);
         serverAddressLabel = serverAddress;
         serverAddress.setForeground(new Color(158, 168, 184));
         serverAddress.setFont(uiFont(Font.PLAIN, 12));
-        serverAddress.setBounds(44, 58, 300, 18);
+        serverAddress.setBounds(212, 68, 320, 18);
         serverBox.add(serverAddress);
 
         serverStatusLabel = new JLabel("Durum kontrol ediliyor...");
         serverStatusLabel.setForeground(new Color(158, 168, 184));
         serverStatusLabel.setFont(uiFont(Font.PLAIN, 12));
-        serverStatusLabel.setBounds(44, 84, 736, 18);
+        serverStatusLabel.setBounds(212, 92, 420, 18);
         serverBox.add(serverStatusLabel);
 
         JLabel serverBadge = new JLabel();
@@ -1845,7 +1925,7 @@ public class JudycraftLauncher {
         serverBadge.setForeground(ACCENT);
         serverBadge.setFont(uiFont(Font.BOLD, 11));
         serverBadge.setHorizontalAlignment(JLabel.RIGHT);
-        serverBadge.setBounds(380, 46, 400, 22);
+        serverBadge.setBounds(540, 18, 238, 22);
         updateSpecialServerLabels();
         serverBox.add(serverBadge);
         serversCard.add(serverBox);
@@ -1853,34 +1933,34 @@ public class JudycraftLauncher {
         specialServerRequirementLabel = new JLabel();
         specialServerRequirementLabel.setForeground(new Color(158, 168, 184));
         specialServerRequirementLabel.setFont(uiFont(Font.PLAIN, 11));
-        specialServerRequirementLabel.setBounds(22, 210, 790, 18);
+        specialServerRequirementLabel.setBounds(22, 228, 790, 34);
         serversCard.add(specialServerRequirementLabel);
 
         JLabel visibilityLabel = new JLabel("GÖRÜNÜRLÜK");
         visibilityLabel.setForeground(TEXT_DIM);
         visibilityLabel.setFont(uiFont(Font.BOLD, 12));
-        visibilityLabel.setBounds(22, 238, 240, 18);
+        visibilityLabel.setBounds(22, 264, 240, 18);
         serversCard.add(visibilityLabel);
 
         specialServerToggle = new ToggleButton("Oyun içi sunucu listesinde göster");
         specialServerToggle.setSelected(specialServerVisible);
         specialServerToggle.setForeground(Color.WHITE);
         specialServerToggle.setFont(uiFont(Font.PLAIN, 14));
-        specialServerToggle.setBounds(22, 264, 360, 44);
+        specialServerToggle.setBounds(22, 288, 360, 44);
         specialServerToggle.setToolTipText("Açıkken judycraft oyunun sunucu listesinde en üstte görünür; kapalıyken gizlenir");
         specialServerToggle.addActionListener(e -> setSpecialServerVisible(specialServerToggle.isSelected()));
         serversCard.add(specialServerToggle);
 
         specialServerStateLabel = new JLabel();
         specialServerStateLabel.setFont(uiFont(Font.BOLD, 12));
-        specialServerStateLabel.setBounds(398, 276, 320, 20);
+        specialServerStateLabel.setBounds(398, 300, 320, 20);
         serversCard.add(specialServerStateLabel);
         updateSpecialServerStateLabel();
 
         JLabel serversNote = new JLabel("<html>Açıkken judycraft yalnızca Fabric ile başlatıldığında en üstte görünür; oyun içinden düzenlenemez veya silinemez.<br>Gereken modlar eksikse oyuna başlarken otomatik indirilir. Kapalıyken judycraft gizlenir; kendi eklediğin sunucular normal çalışır.</html>");
         serversNote.setForeground(new Color(158, 168, 184));
         serversNote.setFont(uiFont(Font.PLAIN, 11));
-        serversNote.setBounds(22, 336, 790, 50);
+        serversNote.setBounds(22, 350, 790, 50);
         serversCard.add(serversNote);
         serversPanel.add(serversCard);
         contentPanel.add(serversPanel, "servers");
@@ -2544,6 +2624,9 @@ public class JudycraftLauncher {
         if (statusLabel != null) {
             statusLabel.setText("Model kaydedildi: " + (slimModel ? "İnce (3px)" : "Geniş (4px)"));
         }
+        if (Files.isRegularFile(skinFile())) {
+            syncSkinToServer(false);
+        }
     }
 
     private static void chooseSkin() {
@@ -2587,6 +2670,7 @@ public class JudycraftLauncher {
             refreshSkinUi();
             saveProps();
             statusLabel.setText("Skin yüklendi: " + image.getWidth() + "x" + image.getHeight());
+            syncSkinToServer(false);
         } catch (Throwable t) {
             JOptionPane.showMessageDialog(frame, "Skin yüklenemedi: " + t.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
         }
@@ -2602,6 +2686,93 @@ public class JudycraftLauncher {
         saveProps();
         refreshSkinUi();
         statusLabel.setText("Skin kaldırıldı (varsayılan görünüm)");
+        syncSkinToServer(true);
+    }
+
+    private static String postSkinJson(String path, String payload) {
+        String base = apiBaseUrl();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        if (base.isEmpty()) {
+            return "";
+        }
+        try {
+            HttpURLConnection c = openConnection(base + path, 2500, 5000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setRequestProperty("Accept", "application/json");
+            try (OutputStream out = c.getOutputStream()) {
+                out.write(payload.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = c.getResponseCode();
+            InputStream in = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+            if (in == null) {
+                return "";
+            }
+            try (InputStream stream = in) {
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String uploadSkinSet() {
+        Path f = skinFile();
+        if (!Files.isRegularFile(f)) {
+            return "";
+        }
+        try {
+            String image = Base64.getEncoder().encodeToString(Files.readAllBytes(f));
+            String payload = "{\"username\":\"" + LoginOverlay.jsonEscape(currentUsername)
+                    + "\",\"model\":\"" + (slimModel ? "slim" : "wide")
+                    + "\",\"image\":\"" + image + "\"}";
+            String body = postSkinJson("/api/skin/upload", payload);
+            if (body.isEmpty()) {
+                return "";
+            }
+            if (body.contains("\"ok\": true") || body.contains("\"ok\":true")) {
+                return "Skin sunucuya kaydedildi.";
+            }
+            String message = extractJsonString(body, "message");
+            return message != null ? message : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String uploadSkinDelete() {
+        String payload = "{\"username\":\"" + LoginOverlay.jsonEscape(currentUsername) + "\"}";
+        String body = postSkinJson("/api/skin/delete", payload);
+        if (body.isEmpty()) {
+            return "";
+        }
+        if (body.contains("\"ok\": true") || body.contains("\"ok\":true")) {
+            return "Skin sunucudan kaldırıldı.";
+        }
+        String message = extractJsonString(body, "message");
+        return message != null ? message : "";
+    }
+
+    private static void syncSkinToServer(boolean delete) {
+        Thread t = new Thread(() -> {
+            String message = delete ? uploadSkinDelete() : uploadSkinSet();
+            if (message == null || message.isEmpty()) {
+                return;
+            }
+            SwingUtilities.invokeLater(() -> {
+                if (skinStatusLabel != null) {
+                    skinStatusLabel.setText(message);
+                }
+                if (statusLabel != null) {
+                    statusLabel.setText(message);
+                }
+            });
+        }, "Judycraft-SkinUpload");
+        t.setDaemon(true);
+        t.start();
     }
 
     // ===== SKIN KUTUPHANESI =====
@@ -2735,6 +2906,7 @@ public class JudycraftLauncher {
             if (statusLabel != null) {
                 statusLabel.setText("Skin uygulandı: " + entry.name);
             }
+            syncSkinToServer(false);
         } catch (Throwable t) {
             if (statusLabel != null) {
                 statusLabel.setText("Skin uygulanamadı: " + t.getMessage());
@@ -3830,6 +4002,23 @@ public class JudycraftLauncher {
         writeUsername(currentUsername);
         writeModel();
         saveProps();
+        if (specialServerVisible && specialServerModded && !specialServerMods.isEmpty()) {
+            List<String> missingMods = missingSpecialServerModNames();
+            if (!missingMods.isEmpty()) {
+                int answer = JOptionPane.showConfirmDialog(
+                    frame,
+                    "Bu sunucu için zorunlu mod eksik:\n\n• " + String.join("\n• ", missingMods)
+                        + "\n\nMod indirilsin mi? İndirilmeden sunucuya girilmez.",
+                    "Zorunlu Mod",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE
+                );
+                if (answer != JOptionPane.YES_OPTION) {
+                    statusLabel.setText("Zorunlu mod eksik: " + String.join(", ", missingMods) + " — giriş yapılmadı");
+                    return;
+                }
+            }
+        }
         gameRunning = true;
         updateLaunchEnabled();
         statusLabel.setText("Hazırlanıyor...");
@@ -3851,6 +4040,9 @@ public class JudycraftLauncher {
                         scanMods();
                         updateSpecialServerStateLabel();
                     });
+                }
+                if (Files.isRegularFile(skinFile())) {
+                    uploadSkinSet();
                 }
                 Process process = startGame(useWidth, useHeight, resolutionToggle.isSelected());
                 startLoginWatcher(process);
@@ -4238,6 +4430,37 @@ public class JudycraftLauncher {
             int dx = (w - dw) / 2 + pan;
             int dy = (h - dh) / 2;
             g2.drawImage(image, dx, dy, dw, dh, null);
+        }
+    }
+
+    private static class ServerCoverPanel extends JPanel {
+        ServerCoverPanel() {
+            setOpaque(false);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            java.awt.geom.RoundRectangle2D shape = new java.awt.geom.RoundRectangle2D.Float(0, 0, w, h, 10, 10);
+            g2.setColor(new Color(18, 22, 30, 235));
+            g2.fill(shape);
+            if (serverCover != null) {
+                java.awt.Shape oldClip = g2.getClip();
+                g2.clip(shape);
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                double scale = Math.max(w / (double) serverCover.getWidth(), h / (double) serverCover.getHeight());
+                int dw = (int) Math.ceil(serverCover.getWidth() * scale);
+                int dh = (int) Math.ceil(serverCover.getHeight() * scale);
+                g2.drawImage(serverCover, (w - dw) / 2, (h - dh) / 2, dw, dh, null);
+                g2.setClip(oldClip);
+            }
+            g2.setColor(new Color(255, 255, 255, 44));
+            g2.setStroke(new BasicStroke(1f));
+            g2.draw(shape);
+            g2.dispose();
         }
     }
 
