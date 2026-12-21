@@ -27,6 +27,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.io.StringReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -40,6 +41,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -51,6 +53,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -97,7 +100,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.4.0";
+    private static final String LAUNCHER_VERSION = "1.4.1";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -3769,6 +3772,766 @@ public class JudycraftLauncher {
         return required;
     }
 
+    private static final Set<String> BUILTIN_MOD_IDS = Set.of("minecraft", "java", "fabricloader");
+
+    private static Map<String, Object> readFabricMeta(Path jarFile) {
+        try (ZipFile zip = new ZipFile(jarFile.toFile())) {
+            ZipEntry entry = zip.getEntry("fabric.mod.json");
+            if (entry == null) {
+                return null;
+            }
+            try (InputStream in = zip.getInputStream(entry)) {
+                String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                if (!json.isEmpty() && json.charAt(0) == '\uFEFF') {
+                    json = json.substring(1);
+                }
+                return asMap(MiniJson.parse(json));
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static LinkedHashMap<String, String> findMissingModDependencies() {
+        LinkedHashMap<String, String> missing = new LinkedHashMap<>();
+        Path modsDir = activeModsDir();
+        if (!Files.isDirectory(modsDir)) {
+            return missing;
+        }
+        List<Path> jars;
+        try (Stream<Path> stream = Files.list(modsDir)) {
+            jars = stream
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))
+                .sorted()
+                .toList();
+        } catch (IOException ex) {
+            return missing;
+        }
+        Set<String> installed = installedModIds();
+        for (Path jar : jars) {
+            Map<String, Object> meta = readFabricMeta(jar);
+            if (meta == null) {
+                continue;
+            }
+            Map<String, Object> depends = asMap(meta.get("depends"));
+            if (depends == null) {
+                continue;
+            }
+            String requester = str(meta, "name", str(meta, "id", jar.getFileName().toString()));
+            for (String raw : depends.keySet()) {
+                if (raw == null) {
+                    continue;
+                }
+                String depId = raw.trim();
+                if (depId.isEmpty() || BUILTIN_MOD_IDS.contains(depId) || installed.contains(depId)) {
+                    continue;
+                }
+                missing.putIfAbsent(depId, requester);
+            }
+        }
+        return missing;
+    }
+
+    private static Path findDisabledModJarForId(String modId) {
+        Path modsDir = activeModsDir();
+        if (!Files.isDirectory(modsDir)) {
+            return null;
+        }
+        try (Stream<Path> stream = Files.list(modsDir)) {
+            List<Path> disabled = stream
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar.disabled"))
+                .sorted()
+                .toList();
+            for (Path jar : disabled) {
+                Set<String> ids = new HashSet<>();
+                collectModIds(jar, ids, 0);
+                if (ids.contains(modId)) {
+                    return jar;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return null;
+    }
+
+    private static String urlEncodeQuery(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String tryModrinthCandidate(String candidate, String modId, Set<String> installedProjects, Set<String> tried) {
+        if (candidate == null || candidate.isEmpty() || !candidate.matches("[A-Za-z0-9_.-]+") || !tried.add(candidate)) {
+            return "";
+        }
+        try {
+            Map<String, Object> version = pickVersionForProject(candidate);
+            Map<String, Object> file = primaryFile(version);
+            if (file == null) {
+                return "";
+            }
+            String projectId = str(version, "project_id", candidate);
+            if (installedProjects.contains(projectId) || installedProjects.contains(candidate)) {
+                return "";
+            }
+            String url = str(file, "url", "");
+            if (url.isEmpty()) {
+                return "";
+            }
+            Path tmp = runDir.resolve(".launcher").resolve("dep-check.jar");
+            Files.createDirectories(tmp.getParent());
+            try {
+                downloadFile(url, tmp);
+                Set<String> ids = new HashSet<>();
+                collectModIds(tmp, ids, 0);
+                if (ids.contains(modId)) {
+                    return projectId.isEmpty() ? candidate : projectId;
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private static String findModrinthProjectForModId(String modId, Set<String> installedProjects) {
+        Set<String> tried = new HashSet<>();
+        String direct = tryModrinthCandidate(modId, modId, installedProjects, tried);
+        if (!direct.isEmpty()) {
+            return direct;
+        }
+        List<String> queries = new ArrayList<>();
+        queries.add(modId);
+        String normalized = modId.replace('_', ' ').replace('-', ' ').replaceAll("\\s+", " ").trim();
+        if (!normalized.isEmpty() && !queries.contains(normalized)) {
+            queries.add(normalized);
+        }
+        String noVersion = normalized.replaceFirst("(?i)[\\s_-]*v?\\d+(?:\\.\\d+)*[a-z]?$", "").trim();
+        if (!noVersion.isEmpty() && !queries.contains(noVersion)) {
+            queries.add(noVersion);
+        }
+        String facets = urlEncodeQuery("[[\"versions:26.1\"],[\"project_type:mod\"],[\"categories:fabric\"]]");
+        for (String query : queries) {
+            try {
+                String json = httpGet(MODRINTH_API + "/search?query=" + urlEncodeQuery(query)
+                    + "&facets=" + facets + "&limit=6&index=relevance");
+                Map<String, Object> root = asMap(MiniJson.parse(json));
+                if (root == null) {
+                    continue;
+                }
+                List<String> candidates = new ArrayList<>();
+                for (Object o : asList(root.get("hits"))) {
+                    Map<String, Object> hit = asMap(o);
+                    if (hit == null) {
+                        continue;
+                    }
+                    String slug = str(hit, "slug", "");
+                    if (!slug.isEmpty()) {
+                        candidates.add(slug);
+                    }
+                }
+                for (Object o : asList(root.get("hits"))) {
+                    Map<String, Object> hit = asMap(o);
+                    if (hit == null) {
+                        continue;
+                    }
+                    String projectId = str(hit, "project_id", "");
+                    if (!projectId.isEmpty()) {
+                        candidates.add(projectId);
+                    }
+                }
+                for (String candidate : candidates) {
+                    String found = tryModrinthCandidate(candidate, modId, installedProjects, tried);
+                    if (!found.isEmpty()) {
+                        return found;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return "";
+    }
+
+    private static int resolveMissingModIds(Collection<String> extraRequired) throws IOException {
+        Path modsDir = activeModsDir();
+        Files.createDirectories(modsDir);
+        int installedCount = 0;
+        Map<String, Path> projectFiles = null;
+        Set<String> projects = null;
+        for (int guard = 0; guard < 24; guard++) {
+            Set<String> installed = installedModIds();
+            LinkedHashMap<String, String> missing = findMissingModDependencies();
+            if (extraRequired != null) {
+                for (String raw : extraRequired) {
+                    if (raw == null) {
+                        continue;
+                    }
+                    String id = raw.trim();
+                    if (id.isEmpty() || BUILTIN_MOD_IDS.contains(id)) {
+                        continue;
+                    }
+                    if (!installed.contains(id)) {
+                        missing.putIfAbsent(id, "Kütüphane");
+                    }
+                }
+            }
+            if (missing.isEmpty()) {
+                return installedCount;
+            }
+            String target = null;
+            if (extraRequired != null) {
+                for (String raw : extraRequired) {
+                    String id = raw == null ? "" : raw.trim();
+                    if (!id.isEmpty() && missing.containsKey(id)) {
+                        target = id;
+                        break;
+                    }
+                }
+            }
+            if (target == null) {
+                target = missing.keySet().iterator().next();
+            }
+            Path disabledJar = findDisabledModJarForId(target);
+            if (disabledJar != null) {
+                String name = disabledJar.getFileName().toString();
+                String enabledName = name.substring(0, name.length() - ".disabled".length());
+                Path enabled = disabledJar.resolveSibling(enabledName);
+                Files.move(disabledJar, enabled, StandardCopyOption.REPLACE_EXISTING);
+                System.out.println("[Judycraft] Kütüphane etkinleştirildi: " + enabledName);
+                installedCount++;
+                continue;
+            }
+            if (projectFiles == null) {
+                projectFiles = installedProjectFiles();
+                projects = new HashSet<>(projectFiles.keySet());
+            }
+            String projectId = findModrinthProjectForModId(target, projects);
+            if (projectId.isEmpty() && target.startsWith("fabric-")) {
+                projectId = tryModrinthCandidate(FABRIC_API_PROJECT_ID, target, projects, new HashSet<>());
+            }
+            if (projectId.isEmpty()) {
+                throw new IOException("Modrinth'te uygun kütüphane bulunamadı: " + target);
+            }
+            installedCount += installProject(projectId, projects, projectFiles, 0, message -> { });
+            if (!installedModIds().contains(target)) {
+                throw new IOException("Kütüphane kuruldu ama mod kimliği bulunamadı: " + target);
+            }
+            System.out.println("[Judycraft] Eksik kütüphane indirildi: " + target + " (" + projectId + ")");
+        }
+        throw new IOException("Kütüphane bağımlılıkları çözülemedi");
+    }
+
+    private static int autoResolveMissingModDependencies() throws IOException {
+        LinkedHashMap<String, String> missing = findMissingModDependencies();
+        if (missing.isEmpty()) {
+            return 0;
+        }
+        System.out.println("[Judycraft] Eksik kütüphaneler: " + String.join(", ", missing.keySet()));
+        return resolveMissingModIds(missing.keySet());
+    }
+
+    private static class GameLogDiagnosis {
+        final List<String> missingModIds = new ArrayList<>();
+        final List<String> errorLines = new ArrayList<>();
+        String title = "Oyun Hatası";
+        String message = "";
+        String crashReport = "";
+        boolean resolutionFailure = false;
+        boolean unfixable = false;
+
+        boolean canAutoFix() {
+            return resolutionFailure && !unfixable && !missingModIds.isEmpty();
+        }
+
+        String dialogText(int exitCode) {
+            StringBuilder sb = new StringBuilder();
+            if (message == null || message.isBlank()) {
+                sb.append("Oyun hata koduyla kapandı: ").append(exitCode);
+            } else {
+                sb.append(message);
+            }
+            if (!crashReport.isEmpty()) {
+                sb.append("\n\nHata raporu: ").append(crashReport);
+            }
+            sb.append("\nGünlük: ").append(logFile);
+            return sb.toString();
+        }
+    }
+
+    private static String cleanLogLine(String line) {
+        String s = line == null ? "" : line.trim();
+        for (int i = 0; i < 4 && s.startsWith("["); i++) {
+            int end = s.indexOf(']');
+            if (end < 0) {
+                break;
+            }
+            s = s.substring(end + 1).trim();
+        }
+        return s;
+    }
+
+    private static String cleanCrashLine(String line) {
+        return line == null ? "" : line.trim().replaceAll("\\s+", " ");
+    }
+
+    private static void addUnique(List<String> list, String value) {
+        String v = value == null ? "" : value.trim();
+        if (!v.isEmpty() && !list.contains(v) && list.size() < 12) {
+            list.add(v);
+        }
+    }
+
+    private static String extractMissingModId(String line) {
+        Matcher m = Pattern.compile("requires\\s+.+?\\s+of\\s+mod\\s+'[^']+'\\s*\\(([^)]+)\\)", Pattern.CASE_INSENSITIVE).matcher(line);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        m = Pattern.compile("requires\\s+.+?\\s+of\\s+'?([A-Za-z0-9_.-]+)'?(?:\\s*\\([^)]*\\))?(?:,|\\s+which is missing)", Pattern.CASE_INSENSITIVE).matcher(line);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        return "";
+    }
+
+    private static void classifyBuiltinFailure(GameLogDiagnosis diag, String modId, String detail) {
+        diag.unfixable = true;
+        if ("java".equalsIgnoreCase(modId)) {
+            diag.title = "Java Uyumsuz";
+            diag.message = "Java sürümü bu mod için yeterli değil.\n\n• " + detail;
+        } else {
+            diag.title = "Mod Uyumsuz";
+            diag.message = "Mod oyun sürümüyle (" + modId + ") uyumlu değil.\n\n• " + detail;
+        }
+        addUnique(diag.errorLines, detail);
+    }
+
+    private static void analyzeFabricResolutionText(String text, GameLogDiagnosis diag) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        String[] lines = text.split("\\r?\\n");
+        for (String raw : lines) {
+            String cleaned = cleanLogLine(raw);
+            if (cleaned.isEmpty()) {
+                continue;
+            }
+            String lower = cleaned.toLowerCase(Locale.ROOT);
+            if (lower.contains("mod resolution failed")
+                    || lower.contains("incompatible mods found")
+                    || lower.contains("unmet dependency listing")
+                    || lower.contains("missing or unsupported mandatory dependencies")) {
+                diag.resolutionFailure = true;
+            }
+            Matcher modIdMissing = Pattern.compile("mod id\\s*:\\s*'([^']+)'.*?\\[missing\\]", Pattern.CASE_INSENSITIVE).matcher(cleaned);
+            if (modIdMissing.find()) {
+                String id = modIdMissing.group(1).trim();
+                diag.resolutionFailure = true;
+                if (BUILTIN_MOD_IDS.contains(id)) {
+                    classifyBuiltinFailure(diag, id, cleaned);
+                } else if (!id.isEmpty()) {
+                    addUnique(diag.missingModIds, id);
+                }
+                continue;
+            }
+            if (lower.contains(" recommends ")) {
+                continue;
+            }
+            if (lower.contains(" requires ") && lower.contains("which is missing")) {
+                String id = extractMissingModId(cleaned);
+                diag.resolutionFailure = true;
+                if (id.isEmpty()) {
+                    addUnique(diag.errorLines, cleaned);
+                    diag.unfixable = true;
+                } else if (BUILTIN_MOD_IDS.contains(id)) {
+                    classifyBuiltinFailure(diag, id, cleaned);
+                } else {
+                    addUnique(diag.missingModIds, id);
+                }
+                continue;
+            }
+            if (lower.contains(" requires ") && (lower.contains("only the wrong version")
+                    || lower.contains("which is disabled for this environment")
+                    || lower.contains("loaded due to other constraints"))) {
+                diag.resolutionFailure = true;
+                String targetId = extractMissingModId(cleaned);
+                if (!targetId.isEmpty() && BUILTIN_MOD_IDS.contains(targetId)) {
+                    classifyBuiltinFailure(diag, targetId, cleaned);
+                } else {
+                    diag.unfixable = true;
+                    addUnique(diag.errorLines, cleaned);
+                }
+                continue;
+            }
+            if (lower.contains(" is incompatible with ") && (lower.contains("conflicting version") || lower.contains("yet"))) {
+                diag.resolutionFailure = true;
+                diag.unfixable = true;
+                addUnique(diag.errorLines, cleaned);
+                continue;
+            }
+            if (lower.contains(" conflicts with ") && lower.contains("which is present")) {
+                diag.resolutionFailure = true;
+                diag.unfixable = true;
+                addUnique(diag.errorLines, cleaned);
+            }
+        }
+    }
+
+    private static String readTextLimited(Path file, int maxBytes) {
+        try {
+            if (file == null || !Files.isRegularFile(file)) {
+                return "";
+            }
+            byte[] all = Files.readAllBytes(file);
+            if (all.length <= maxBytes) {
+                return new String(all, StandardCharsets.UTF_8);
+            }
+            int head = Math.min(maxBytes / 3, all.length);
+            int tail = maxBytes - head;
+            return new String(all, 0, head, StandardCharsets.UTF_8)
+                + "\n...\n"
+                + new String(all, all.length - tail, tail, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static Path newestCrashReport(long launchStamp) {
+        Path dir = activeGameDir().resolve("crash-reports");
+        if (!Files.isDirectory(dir)) {
+            return null;
+        }
+        Path newest = null;
+        long best = Long.MIN_VALUE;
+        try (Stream<Path> stream = Files.list(dir)) {
+            List<Path> reports = stream
+                .filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).startsWith("crash-"))
+                .toList();
+            for (Path p : reports) {
+                long modified = Files.getLastModifiedTime(p).toMillis();
+                if (modified >= launchStamp - 5000 && modified > best) {
+                    best = modified;
+                    newest = p;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return newest;
+    }
+
+    private static Map<String, String> modNamesById() {
+        Map<String, String> names = new LinkedHashMap<>();
+        Path modsDir = activeModsDir();
+        if (!Files.isDirectory(modsDir)) {
+            return names;
+        }
+        try (Stream<Path> stream = Files.list(modsDir)) {
+            List<Path> files = stream
+                .filter(Files::isRegularFile)
+                .filter(p -> {
+                    String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                    return n.endsWith(".jar") || n.endsWith(".jar.disabled");
+                })
+                .toList();
+            for (Path file : files) {
+                Map<String, Object> meta = readFabricMeta(file);
+                if (meta == null) {
+                    continue;
+                }
+                String id = str(meta, "id", "");
+                String name = str(meta, "name", id);
+                if (!id.isEmpty() && !name.isEmpty()) {
+                    names.putIfAbsent(id, name);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return names;
+    }
+
+    private static String modLabel(String id, Map<String, String> names) {
+        String name = names.get(id);
+        if (name == null || name.equalsIgnoreCase(id)) {
+            return id;
+        }
+        return name + " (" + id + ")";
+    }
+
+    private static String firstLineContaining(String text, String needle) {
+        if (text == null) {
+            return "";
+        }
+        for (String line : text.split("\\r?\\n")) {
+            if (line.contains(needle)) {
+                return line;
+            }
+        }
+        return "";
+    }
+
+    private static String firstLineContainingAny(String text, String... needles) {
+        if (text == null) {
+            return "";
+        }
+        for (String line : text.split("\\r?\\n")) {
+            for (String needle : needles) {
+                if (line.contains(needle)) {
+                    return line;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static void analyzeCrashReportText(String text, GameLogDiagnosis diag, Map<String, String> names) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        String description = "";
+        Matcher descMatcher = Pattern.compile("(?m)^Description:\\s*(.+)$").matcher(text);
+        if (descMatcher.find()) {
+            description = descMatcher.group(1).trim();
+        }
+        if (text.contains("InjectionError") || text.contains("MixinTransformerError")
+                || text.contains("Mixin apply failed") || text.contains("Mixin transformation of")) {
+            String modId = "";
+            Matcher modMatcher = Pattern.compile("from mod\\s+([A-Za-z0-9_.-]+)").matcher(text);
+            if (modMatcher.find()) {
+                modId = modMatcher.group(1);
+            }
+            String target = "";
+            Matcher targetMatcher = Pattern.compile("Mixin transformation of\\s+([A-Za-z0-9_.$]+) failed").matcher(text);
+            if (targetMatcher.find()) {
+                target = targetMatcher.group(1);
+            } else {
+                Matcher mixinMatcher = Pattern.compile("Mixin (?:apply failed for|injection failure in)\\s+([A-Za-z0-9_.$]+)").matcher(text);
+                if (mixinMatcher.find()) {
+                    target = mixinMatcher.group(1);
+                }
+            }
+            diag.title = "Mod Çakışması";
+            StringBuilder sb = new StringBuilder("İki mod birbiriyle çakışıyor ya da bir mod oyun sürümüyle uyumsuz.\n\n");
+            if (!modId.isEmpty()) {
+                sb.append("• Sorunlu mod: ").append(modLabel(modId, names)).append("\n");
+            }
+            if (!target.isEmpty()) {
+                sb.append("• Mixin hedefi: ").append(target).append("\n");
+            }
+            sb.append("\nBu modu Modlar sekmesinden kapatın ya da güncelleyin.");
+            diag.message = sb.toString();
+            diag.unfixable = true;
+            return;
+        }
+        String javaLine = firstLineContaining(text, "UnsupportedClassVersionError");
+        if (javaLine.isEmpty()) {
+            Matcher jm = Pattern.compile("(?im)^.*requires\\s+.*\\bof\\s+java\\b.*$").matcher(text);
+            if (jm.find()) {
+                javaLine = jm.group().trim();
+            }
+        }
+        if (!javaLine.isEmpty()) {
+            diag.title = "Java Uyumsuz";
+            diag.message = "Java sürümü bu mod için yeterli değil.\n\n• " + cleanCrashLine(cleanLogLine(javaLine));
+            diag.unfixable = true;
+            return;
+        }
+        Matcher nc = Pattern.compile("(?:NoClassDefFoundError|ClassNotFoundException):\\s*([^\\s]+)").matcher(text);
+        if (nc.find()) {
+            diag.title = "Eksik Kütüphane";
+            diag.message = "Oyun bir sınıfı bulamadı: " + nc.group(1)
+                + "\n\nBu genellikle eksik bir kütüphane veya uyumsuz bir mod sürümü demektir."
+                + "\nEksik kütüphaneyi kurun ya da ilgili modu kapatın/güncelleyin.";
+            diag.unfixable = true;
+            return;
+        }
+        String versionLine = firstLineContainingAny(text, "NoSuchMethodError:", "NoSuchFieldError:", "IncompatibleClassChangeError", "AbstractMethodError");
+        if (!versionLine.isEmpty()) {
+            diag.title = "Mod Sürümü Uyumsuz";
+            diag.message = "Bir mod oyunla veya başka bir modla uyumsuz.\n\n• " + cleanCrashLine(versionLine)
+                + "\n\nSorunlu modu kapatın ya da güncelleyin.";
+            diag.unfixable = true;
+            return;
+        }
+        String exceptionLine = "";
+        Matcher em = Pattern.compile("(?m)^(?:Caused by:\\s*)?((?:[A-Za-z_$][\\w$]*\\.)+[A-Za-z_$][\\w$]*(?:Exception|Error)(?::.*)?)$").matcher(text);
+        if (em.find()) {
+            exceptionLine = em.group(1).trim();
+        }
+        diag.title = "Oyun Hatası";
+        StringBuilder sb = new StringBuilder();
+        if (!description.isEmpty()) {
+            sb.append("Aşama: ").append(description).append("\n");
+        }
+        if (!exceptionLine.isEmpty()) {
+            sb.append("Hata: ").append(exceptionLine);
+        }
+        if (sb.length() == 0) {
+            diag.message = "Oyun beklenmeyen bir hata yüzünden kapandı.";
+        } else {
+            diag.message = sb.toString();
+        }
+    }
+
+    private static void analyzeLogForFatal(String logText, GameLogDiagnosis diag, Map<String, String> names, int exitCode) {
+        if (logText == null || logText.isEmpty()) {
+            return;
+        }
+        String[] lines = logText.split("\\r?\\n");
+        int start = Math.max(0, lines.length - 250);
+        String tail = String.join("\n", Arrays.copyOfRange(lines, start, lines.length));
+        if (tail.contains("InjectionError") || tail.contains("MixinTransformerError")
+                || tail.contains("Mixin apply failed") || tail.contains("Mixin transformation of")) {
+            analyzeCrashReportText(tail, diag, names);
+            if (!diag.message.isEmpty()) {
+                return;
+            }
+        }
+        String javaLine = firstLineContaining(tail, "UnsupportedClassVersionError");
+        if (!javaLine.isEmpty()) {
+            diag.title = "Java Uyumsuz";
+            diag.message = "Java sürümü bu mod için yeterli değil.\n\n• " + cleanCrashLine(cleanLogLine(javaLine));
+            diag.unfixable = true;
+            return;
+        }
+        for (int i = lines.length - 1; i >= Math.max(0, lines.length - 80); i--) {
+            String line = lines[i];
+            String cleaned = cleanLogLine(line);
+            String lower = cleaned.toLowerCase(Locale.ROOT);
+            if (lower.contains("error loading class") || line.contains("/WARN]")) {
+                continue;
+            }
+            if (cleaned.contains("NoClassDefFoundError:") || cleaned.contains("NoSuchMethodError")
+                    || cleaned.contains("NoSuchFieldError") || cleaned.contains("IncompatibleClassChangeError")
+                    || cleaned.contains("AbstractMethodError")) {
+                boolean missingClass = cleaned.contains("NoClassDefFoundError");
+                diag.title = missingClass ? "Eksik Kütüphane" : "Mod Sürümü Uyumsuz";
+                diag.message = (missingClass ? "Oyun bir sınıfı bulamadı.\n\n• " : "Bir mod oyunla veya başka bir modla uyumsuz.\n\n• ")
+                    + cleaned + "\n\nEksik kütüphaneyi kurun ya da ilgili modu kapatın/güncelleyin.";
+                diag.unfixable = true;
+                return;
+            }
+        }
+        String lastLine = "";
+        for (int i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) {
+            String cleaned = cleanLogLine(lines[i]);
+            if (!cleaned.isEmpty() && !cleaned.startsWith("at ") && !cleaned.startsWith("...")) {
+                String lower = cleaned.toLowerCase(Locale.ROOT);
+                if (lower.contains("failed to fetch user properties") || lower.contains("realms")) {
+                    continue;
+                }
+                lastLine = cleaned;
+                break;
+            }
+        }
+        diag.title = "Oyun Hatası";
+        diag.message = "Oyun hata koduyla kapandı: " + exitCode
+            + (lastLine.isEmpty() ? "" : "\n\nSon günlük satırı: " + cleanCrashLine(lastLine));
+    }
+
+    private static void buildResolutionMessage(GameLogDiagnosis diag) {
+        if ("Java Uyumsuz".equals(diag.title) || "Mod Uyumsuz".equals(diag.title)) {
+            if (diag.message == null || diag.message.isBlank()) {
+                diag.message = String.join("\n", diag.errorLines);
+            }
+            return;
+        }
+        diag.title = "Mod Çakışması";
+        StringBuilder sb = new StringBuilder("Oyun modlar arasındaki bir sorun yüzünden açılmadı.\n\n");
+        int count = 0;
+        for (String line : diag.errorLines) {
+            if (count++ >= 5) {
+                break;
+            }
+            sb.append("• ").append(line).append("\n");
+        }
+        sb.append("\nModlardan birini kapatın ya da güncelleyin.");
+        diag.message = sb.toString();
+    }
+
+    private static GameLogDiagnosis analyzeGameFailure(int exitCode, long launchStamp) {
+        GameLogDiagnosis diag = new GameLogDiagnosis();
+        String logText = readTextLimited(logFile, 2_000_000);
+        analyzeFabricResolutionText(logText, diag);
+        if (!diag.canAutoFix()) {
+            if (diag.resolutionFailure && diag.unfixable && !diag.errorLines.isEmpty()) {
+                buildResolutionMessage(diag);
+            } else {
+                Path crash = newestCrashReport(launchStamp);
+                if (crash != null) {
+                    Map<String, String> names = modNamesById();
+                    analyzeCrashReportText(readTextLimited(crash, 400_000), diag, names);
+                    diag.crashReport = crash.toString();
+                }
+                if (diag.message.isEmpty()) {
+                    if (diag.resolutionFailure && !diag.errorLines.isEmpty()) {
+                        buildResolutionMessage(diag);
+                    } else {
+                        analyzeLogForFatal(logText, diag, modNamesById(), exitCode);
+                    }
+                }
+            }
+        }
+        if (diag.message.isEmpty() && !diag.canAutoFix()) {
+            diag.title = "Oyun Hatası";
+            diag.message = "Oyun hata koduyla kapandı: " + exitCode
+                + "\n\nGünlükte belirgin bir mod veya Java hatası bulunamadı.";
+        }
+        return diag;
+    }
+
+    private static boolean hasFabricResolutionFailureMarker(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("which is missing!")
+            || lower.contains("but only the wrong version")
+            || lower.contains("mod resolution failed")
+            || lower.contains("incompatible mods found")
+            || lower.contains("missing or unsupported mandatory dependencies")
+            || lower.contains("unmet dependency listing");
+    }
+
+    private static void startFabricFailureWatcher(Process process, long startOffset, AtomicBoolean flag) {
+        Thread t = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 120_000L;
+            try (RandomAccessFile raf = new RandomAccessFile(logFile.toFile(), "r")) {
+                long offset = Math.max(0, startOffset);
+                raf.seek(offset);
+                StringBuilder fresh = new StringBuilder();
+                while (process.isAlive() && System.currentTimeMillis() < deadline) {
+                    long len = raf.length();
+                    if (len < offset) {
+                        offset = 0;
+                        raf.seek(0);
+                        fresh.setLength(0);
+                    }
+                    if (len > raf.getFilePointer()) {
+                        byte[] buf = new byte[(int) Math.min(65536, len - raf.getFilePointer())];
+                        int read = raf.read(buf);
+                        if (read > 0) {
+                            fresh.append(new String(buf, 0, read, StandardCharsets.UTF_8));
+                            if (fresh.length() > 300_000) {
+                                fresh.delete(0, fresh.length() - 200_000);
+                            }
+                            offset = raf.getFilePointer();
+                            if (hasFabricResolutionFailureMarker(fresh.toString())) {
+                                Thread.sleep(800);
+                                flag.set(true);
+                                process.destroy();
+                                break;
+                            }
+                        }
+                    } else {
+                        Thread.sleep(300);
+                    }
+                }
+            } catch (InterruptedException ignored) {
+            } catch (Exception ignored) {
+            }
+        }, "Judycraft-FabricLogWatcher");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private static void checkModUpdates() {
         Thread thread = new Thread(() -> {
             setStatus("Güncellemeler kontrol ediliyor...");
@@ -4051,34 +4814,113 @@ public class JudycraftLauncher {
                 if (Files.isRegularFile(skinFile())) {
                     uploadSkinSet();
                 }
-                Process process = startGame(useWidth, useHeight, resolutionToggle.isSelected());
-                startLoginWatcher(process);
-                SwingUtilities.invokeLater(() -> {
-                    statusLabel.setText("Oyun çalışıyor...");
-                    launcherPanel.stopAnimation();
-                    frame.setVisible(false);
-                });
-                process.onExit().whenComplete((finished, error) -> SwingUtilities.invokeLater(() -> {
-                    frame.setVisible(true);
-                    launcherPanel.startAnimation();
-                    gameRunning = false;
-                    updateLaunchEnabled();
-                    int code = finished != null ? finished.exitValue() : -1;
-                    statusLabel.setText("Oyun kapandı (çıkış kodu " + code + ")");
-                    if (code != 0) {
+                int attempts = 0;
+                while (true) {
+                    long launchStamp = System.currentTimeMillis();
+                    AtomicBoolean fabricFailure = new AtomicBoolean(false);
+                    Process process = startGame(useWidth, useHeight, resolutionToggle.isSelected());
+                    startFabricFailureWatcher(process, 0L, fabricFailure);
+                    startLoginWatcher(process);
+                    SwingUtilities.invokeLater(() -> {
+                        if (statusLabel != null) {
+                            statusLabel.setText("Oyun çalışıyor...");
+                        }
+                        if (launcherPanel != null) {
+                            launcherPanel.stopAnimation();
+                        }
+                        if (frame != null) {
+                            frame.setVisible(false);
+                        }
+                    });
+                    int code = process.waitFor();
+                    boolean fabricDetected = fabricFailure.get();
+                    if (code == 0 && !fabricDetected) {
+                        SwingUtilities.invokeLater(() -> {
+                            if (frame != null) {
+                                frame.setVisible(true);
+                            }
+                            if (launcherPanel != null) {
+                                launcherPanel.startAnimation();
+                            }
+                            gameRunning = false;
+                            updateLaunchEnabled();
+                            if (statusLabel != null) {
+                                statusLabel.setText("Oyun kapandı (çıkış kodu 0)");
+                            }
+                        });
+                        break;
+                    }
+                    int effectiveCode = code == 0 ? 1 : code;
+                    GameLogDiagnosis diagnosis = analyzeGameFailure(effectiveCode, launchStamp);
+                    if (fabricEnabled && attempts < 2 && diagnosis.canAutoFix()) {
+                        attempts++;
+                        boolean fixed = false;
+                        String fixError = "";
+                        try {
+                            int added = resolveMissingModIds(diagnosis.missingModIds);
+                            fixed = added > 0;
+                            if (!fixed) {
+                                fixError = "Kütüphane zaten kurulu görünüyor ama oyun yine bulamadı.";
+                            }
+                        } catch (Exception fixEx) {
+                            fixError = fixEx.getMessage();
+                        }
+                        if (fixed) {
+                            System.out.println("[Judycraft] Eksik kütüphaneler indirildi, oyun yeniden başlatılıyor.");
+                            SwingUtilities.invokeLater(() -> {
+                                scanMods();
+                                updateSpecialServerStateLabel();
+                            });
+                            Thread.sleep(350);
+                            continue;
+                        }
+                        diagnosis.title = "Eksik Kütüphane";
+                        diagnosis.message = "Eksik kütüphane otomatik indirilemedi: "
+                            + String.join(", ", diagnosis.missingModIds)
+                            + (fixError == null || fixError.isBlank() ? "" : "\nSebep: " + fixError);
+                        diagnosis.unfixable = true;
+                    } else if (diagnosis.canAutoFix()) {
+                        diagnosis.title = "Eksik Kütüphane";
+                        diagnosis.message = "Eksik kütüphaneler otomatik indirilemedi: "
+                            + String.join(", ", diagnosis.missingModIds);
+                        diagnosis.unfixable = true;
+                    }
+                    final int finalCode = effectiveCode;
+                    final GameLogDiagnosis finalDiagnosis = diagnosis;
+                    SwingUtilities.invokeLater(() -> {
+                        if (frame != null) {
+                            frame.setVisible(true);
+                        }
+                        if (launcherPanel != null) {
+                            launcherPanel.startAnimation();
+                        }
+                        gameRunning = false;
+                        updateLaunchEnabled();
+                        if (statusLabel != null) {
+                            statusLabel.setText(finalDiagnosis.title + " (çıkış kodu " + finalCode + ")");
+                        }
                         JOptionPane.showMessageDialog(
                             frame,
-                            "Oyun hata koduyla kapandı: " + code + "\nGünlük: " + logFile,
-                            "Hata",
+                            finalDiagnosis.dialogText(finalCode),
+                            finalDiagnosis.title,
                             JOptionPane.ERROR_MESSAGE
                         );
-                    }
-                }));
+                    });
+                    break;
+                }
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> {
+                    if (frame != null) {
+                        frame.setVisible(true);
+                    }
+                    if (launcherPanel != null) {
+                        launcherPanel.startAnimation();
+                    }
                     gameRunning = false;
                     updateLaunchEnabled();
-                    statusLabel.setText("Başlatılamadı");
+                    if (statusLabel != null) {
+                        statusLabel.setText("Başlatılamadı");
+                    }
                     JOptionPane.showMessageDialog(frame, "Başlatılamadı: " + ex.getMessage(), "Hata", JOptionPane.ERROR_MESSAGE);
                 });
             }
@@ -4140,6 +4982,17 @@ public class JudycraftLauncher {
         classpath.add(overlayJar.toString());
         if (fabricEnabled) {
             ensureFabricLibraries();
+            try {
+                int fixedDependencies = autoResolveMissingModDependencies();
+                if (fixedDependencies > 0 && frame != null) {
+                    SwingUtilities.invokeLater(() -> {
+                        scanMods();
+                        updateSpecialServerStateLabel();
+                    });
+                }
+            } catch (IOException depEx) {
+                throw new IOException("Eksik kütüphane otomatik indirilemedi: " + depEx.getMessage(), depEx);
+            }
             mainClass = fabricProfileValue("mainClass", "net.fabricmc.loader.impl.launch.knot.KnotClient");
             versionName = fabricProfileValue("id", "fabric-loader-0.20.1-26.1");
             Path fabDir = fabricLibrariesDir();
