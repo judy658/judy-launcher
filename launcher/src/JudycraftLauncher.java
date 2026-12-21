@@ -97,7 +97,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.3.9";
+    private static final String LAUNCHER_VERSION = "1.4.0";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -158,12 +158,13 @@ public class JudycraftLauncher {
     private static ProfileListPanel profileListPanel;
     private static final String SPECIAL_SERVER_ID = "judycraft";
     private static final String DEFAULT_SERVER_NAME = "judycraft";
-    private static final String DEFAULT_SERVER_ADDRESS = "localhost:25565";
+    private static final String DEFAULT_SERVER_ADDRESS = "play.judy.com.tr:25565";
     private static String specialServerName = DEFAULT_SERVER_NAME;
     private static String specialServerAddress = DEFAULT_SERVER_ADDRESS;
     private static boolean specialServerResourcePack = true;
     private static String specialServerInfoSource = "yerel dosya";
-    private static String serverInfoUrl = "";
+    private static final String DEFAULT_SERVER_INFO_URL = "https://judy.com.tr/api/server-info";
+    private static String serverInfoUrl = DEFAULT_SERVER_INFO_URL;
     private static boolean specialServerVisible = true;
     private static boolean specialServerModded = false;
     private static final String DEFAULT_SERVER_DESCRIPTION = "Minecraft 26.1 • Sesli sohbetli özel sunucu";
@@ -430,6 +431,12 @@ public class JudycraftLauncher {
         fabricEnabled = !"false".equalsIgnoreCase(props.getProperty("fabricEnabled", "true"));
         specialServerVisible = !"false".equalsIgnoreCase(props.getProperty("specialServerVisible", "true"));
         serverInfoUrl = props.getProperty("serverInfoUrl", "").trim();
+        if (serverInfoUrl.isEmpty()
+                || serverInfoUrl.contains("KULLANICI")
+                || serverInfoUrl.equals("http://185.246.113.196:8080/api/server-info")
+                || serverInfoUrl.equals("https://raw.githubusercontent.com/judy658/judy-launcher/main/sunucu-bilgileri.properties")) {
+            serverInfoUrl = DEFAULT_SERVER_INFO_URL;
+        }
     }
 
     private static class Profile {
