@@ -100,7 +100,7 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.4.3";
+    private static final String LAUNCHER_VERSION = "1.4.4";
     private static final String SPEAKER_MOD_FILE = "judyspeakers-fabric-1.0.0.jar";
     private static final String SPEAKER_MOD_RESOURCE = "/judyspeakers-mod.jar";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
