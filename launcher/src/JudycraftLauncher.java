@@ -100,7 +100,9 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.4.1";
+    private static final String LAUNCHER_VERSION = "1.4.3";
+    private static final String SPEAKER_MOD_FILE = "judyspeakers-fabric-1.0.0.jar";
+    private static final String SPEAKER_MOD_RESOURCE = "/judyspeakers-mod.jar";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
     private static Path root;
@@ -4929,6 +4931,54 @@ public class JudycraftLauncher {
         thread.start();
     }
 
+    private static void ensureSpeakerMod(Path gameDir) {
+        try {
+            byte[] desired;
+            try (InputStream in = JudycraftLauncher.class.getResourceAsStream(SPEAKER_MOD_RESOURCE)) {
+                if (in == null) {
+                    return;
+                }
+                desired = in.readAllBytes();
+            }
+            Path modsDir = gameDir.resolve("mods");
+            Files.createDirectories(modsDir);
+            List<Path> oldMods = new ArrayList<>();
+            try (Stream<Path> stream = Files.list(modsDir)) {
+                stream.forEach(path -> {
+                    String name = path.getFileName().toString();
+                    if (name.startsWith("judyspeakers-fabric-") && !name.equals(SPEAKER_MOD_FILE)) {
+                        oldMods.add(path);
+                    }
+                });
+            }
+            for (Path old : oldMods) {
+                try {
+                    Files.deleteIfExists(old);
+                } catch (IOException ignored) {
+                }
+            }
+            Path target = modsDir.resolve(SPEAKER_MOD_FILE);
+            boolean same = false;
+            if (Files.isRegularFile(target)) {
+                try {
+                    same = Arrays.equals(Files.readAllBytes(target), desired);
+                } catch (IOException ignored) {
+                }
+            }
+            if (!same) {
+                Path tmp = modsDir.resolve(SPEAKER_MOD_FILE + ".tmp");
+                Files.write(tmp, desired);
+                try {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException atomicFailed) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Hoparlör modu hazırlanamadı: " + e.getMessage());
+        }
+    }
+
     private static Process startGame() throws Exception {
         int width = 1280;
         int height = 720;
@@ -4962,6 +5012,7 @@ public class JudycraftLauncher {
         Path gameDir = activeGameDir();
         Files.createDirectories(gameDir);
         Files.createDirectories(gameDir.resolve("mods"));
+        ensureSpeakerMod(gameDir);
         syncSpecialServerToProfiles();
         Path sourceSkin = skinFile();
         Path targetSkin = gameDir.resolve("skins").resolve("local.png");
