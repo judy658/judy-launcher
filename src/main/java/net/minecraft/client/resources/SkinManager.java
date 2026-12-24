@@ -88,10 +88,6 @@ public class SkinManager {
    }
 
    public Supplier<PlayerSkin> createLookup(final GameProfile profile, final boolean requireSecure) {
-      Supplier<PlayerSkin> localLookup = this.createLocalLookup(profile);
-      if (localLookup != null) {
-         return localLookup;
-      }
       CompletableFuture<Optional<PlayerSkin>> future = this.get(profile);
       PlayerSkin defaultSkin = DefaultPlayerSkin.get(profile);
       if (SharedConstants.DEBUG_DEFAULT_SKIN_OVERRIDE) {

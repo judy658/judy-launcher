@@ -100,12 +100,14 @@ public class JudycraftLauncher {
     private static final String FABRIC_PROFILE_URL = "https://meta.fabricmc.net/v2/versions/loader/26.1/0.20.1/profile/json";
     private static final String MODRINTH_API = "https://api.modrinth.com/v2";
     private static final String FABRIC_API_PROJECT_ID = "P7dR8mSH";
-    private static final String LAUNCHER_VERSION = "1.4.5";
+    private static final String LAUNCHER_VERSION = "1.4.6";
     private static final String SPEAKER_MOD_FILE = "judyspeakers-fabric-1.0.0.jar";
     private static final String SPEAKER_MOD_RESOURCE = "/judyspeakers-mod.jar";
     private static final String UPDATE_INFO_URL = "https://raw.githubusercontent.com/judy658/judy-launcher/main/surum.properties";
 
+    private static Path appRoot;
     private static Path root;
+    private static Path gameDataRoot;
     private static Path runDir;
     private static Path librariesDir;
     private static Path assetsDir;
@@ -237,10 +239,16 @@ public class JudycraftLauncher {
     private static final String ACTIVE_LIBRARY_SKIN_KEY = "activeLibrarySkin";
 
     public static void main(String[] args) throws Exception {
-        root = findRoot();
+        appRoot = findRoot();
+        root = resolveDataRoot(appRoot);
+        gameDataRoot = findGameDataRoot(appRoot);
+        try {
+            Files.createDirectories(root);
+        } catch (IOException ignored) {
+        }
         runDir = root.resolve("run");
-        librariesDir = root.resolve("libraries");
-        assetsDir = root.resolve("assets");
+        librariesDir = gameDataRoot.resolve("libraries");
+        assetsDir = gameDataRoot.resolve("assets");
         propsFile = root.resolve("launcher.properties");
         logFile = runDir.resolve("logs").resolve("launcher-game.log");
         loadUiAssets();
@@ -265,6 +273,25 @@ public class JudycraftLauncher {
         SwingUtilities.invokeLater(JudycraftLauncher::buildUi);
     }
 
+    private static Path resolveDataRoot(Path base) {
+        if (Files.isRegularFile(base.resolve("app").resolve("JudycraftLauncher.jar"))) {
+            String local = System.getenv("LOCALAPPDATA");
+            Path parent = (local == null || local.isBlank())
+                ? Paths.get(System.getProperty("user.home"), "AppData", "Local")
+                : Paths.get(local);
+            return parent.resolve("Judycraft");
+        }
+        return base;
+    }
+
+    private static Path findGameDataRoot(Path base) {
+        Path bundled = base.resolve("app").resolve("game");
+        if (Files.isDirectory(bundled)) {
+            return bundled;
+        }
+        return base;
+    }
+
     private static Path findRoot() {
         try {
             URI location = JudycraftLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI();
@@ -272,8 +299,16 @@ public class JudycraftLauncher {
             if (Files.isRegularFile(path)) {
                 path = path.getParent();
             }
-            if (path.getFileName() != null && path.getFileName().toString().equals("launcher")) {
+            String dirName = path.getFileName() == null ? "" : path.getFileName().toString();
+            if (dirName.equals("launcher")) {
                 return path.getParent();
+            }
+            if (dirName.equals("app")) {
+                Path base = path.getParent();
+                if (base != null && (Files.isDirectory(base.resolve("runtime"))
+                        || Files.exists(base.resolve("JudycraftLauncher.exe")))) {
+                    return base;
+                }
             }
             return path;
         } catch (Exception e) {
@@ -2170,7 +2205,7 @@ public class JudycraftLauncher {
 
         Image icon = loadResourceImage("/icon.png");
         if (icon == null) {
-            icon = loadImageFile(root.resolve("assets-26.1").resolve("icons").resolve("icon_128x128.png"));
+            icon = loadImageFile(gameDataRoot.resolve("assets-26.1").resolve("icons").resolve("icon_128x128.png"));
         }
         if (icon != null) {
             frame.setIconImage(icon);
@@ -2411,7 +2446,8 @@ public class JudycraftLauncher {
         setUpdateStatus("Güncelleme indiriliyor...");
         Thread thread = new Thread(() -> {
             try {
-                Path launcherDir = root.resolve("launcher");
+                boolean packaged = Files.isRegularFile(appRoot.resolve("app").resolve("JudycraftLauncher.jar"));
+                Path launcherDir = packaged ? appRoot.resolve("app") : appRoot.resolve("launcher");
                 Files.createDirectories(launcherDir);
                 Path newJar = launcherDir.resolve("JudycraftLauncher.jar.new");
                 Path tmpJar = launcherDir.resolve("JudycraftLauncher.tmp");
@@ -2423,16 +2459,22 @@ public class JudycraftLauncher {
                 Files.move(tmpJar, newJar, StandardCopyOption.REPLACE_EXISTING);
                 Path bat = launcherDir.resolve("update.bat");
                 long pid = ProcessHandle.current().pid();
+                String replaceLine = packaged
+                    ? "move /y \"app\\JudycraftLauncher.jar.new\" \"app\\JudycraftLauncher.jar\" >NUL\r\n"
+                    : "move /y \"launcher\\JudycraftLauncher.jar.new\" \"launcher\\JudycraftLauncher.jar\" >NUL\r\n";
+                String restartLine = packaged
+                    ? "start \"\" \"JudycraftLauncher.exe\"\r\n"
+                    : "start \"\" \"Judycraft.bat\"\r\n";
                 String script = "@echo off\r\n"
-                    + "cd /d \"" + root + "\"\r\n"
+                    + "cd /d \"" + appRoot + "\"\r\n"
                     + ":wait\r\n"
                     + "tasklist /FI \"PID eq " + pid + "\" 2>NUL | find \"" + pid + "\" >NUL\r\n"
                     + "if not errorlevel 1 (\r\n"
                     + "  timeout /t 1 /nobreak >NUL\r\n"
                     + "  goto wait\r\n"
                     + ")\r\n"
-                    + "move /y \"launcher\\JudycraftLauncher.jar.new\" \"launcher\\JudycraftLauncher.jar\" >NUL\r\n"
-                    + "start \"\" \"Judycraft.bat\"\r\n"
+                    + replaceLine
+                    + restartLine
                     + "del \"%~f0\"\r\n";
                 Files.writeString(bat, script, StandardCharsets.US_ASCII);
                 SwingUtilities.invokeLater(() -> {
@@ -4662,7 +4704,7 @@ public class JudycraftLauncher {
     }
 
     private static Path fabricLibrariesDir() {
-        return root.resolve("fabric-libraries");
+        return gameDataRoot.resolve("fabric-libraries");
     }
 
     private static Path fabricProfileFile() {
@@ -4726,7 +4768,7 @@ public class JudycraftLauncher {
             }
         }
         try {
-            Path originalJar = root.resolve("26.1").resolve("26.1.jar");
+            Path originalJar = gameDataRoot.resolve("26.1").resolve("26.1.jar");
             if (Files.isRegularFile(originalJar)) {
                 try (ZipFile zip = new ZipFile(originalJar.toFile())) {
                     ZipEntry entry = zip.getEntry("assets/minecraft/textures/entity/player/wide/steve.png");
@@ -4994,11 +5036,11 @@ public class JudycraftLauncher {
     }
 
     private static Process startGame(int width, int height, boolean customResolution) throws Exception {
-        Path overlayJar = root.resolve("build").resolve("libs").resolve("judycraft-26.1.jar");
+        Path overlayJar = gameDataRoot.resolve("build").resolve("libs").resolve("judycraft-26.1.jar");
         if (!Files.isRegularFile(overlayJar)) {
             throw new IOException("Oyun derlenmemiş. Önce 'gradlew.bat build' çalıştır.\nEksik: " + overlayJar);
         }
-        Path originalJar = root.resolve("26.1").resolve("26.1.jar");
+        Path originalJar = gameDataRoot.resolve("26.1").resolve("26.1.jar");
         if (!Files.isRegularFile(originalJar)) {
             throw new IOException("Oyun jar'ı bulunamadı: " + originalJar);
         }
@@ -5026,7 +5068,7 @@ public class JudycraftLauncher {
         }
         Files.writeString(gameDir.resolve("skin_model.txt"), slimModel ? "SLIM" : "WIDE", StandardCharsets.UTF_8);
 
-        String json = Files.readString(root.resolve("26.1").resolve("26.1.json"), StandardCharsets.UTF_8);
+        String json = Files.readString(gameDataRoot.resolve("26.1").resolve("26.1.json"), StandardCharsets.UTF_8);
         String mainClass = "net.minecraft.client.main.Main";
         String versionName = "26.1";
         List<String> classpath = new ArrayList<>();
@@ -5253,7 +5295,7 @@ public class JudycraftLauncher {
 
         LauncherPanel() {
             setOpaque(true);
-            Path bgDir = root.resolve("assets-26.1").resolve("minecraft").resolve("textures").resolve("gui").resolve("title").resolve("background");
+            Path bgDir = gameDataRoot.resolve("assets-26.1").resolve("minecraft").resolve("textures").resolve("gui").resolve("title").resolve("background");
             for (int i = 0; i < 4; i++) {
                 try {
                     Path path = bgDir.resolve("panorama_" + i + ".png");
